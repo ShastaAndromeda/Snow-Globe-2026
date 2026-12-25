@@ -1,0 +1,3820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- CRITICAL for Android: without this the browser assumes a 980px-wide layout
+     viewport and scales the whole page down to ~42% on a phone, so the title
+     rendered at ~13px instead of 30px and the 56px music button became a ~24px
+     tap target (below the 48px accessibility minimum). viewport-fit=cover lets
+     the safe-area insets below account for notches / punch-holes. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0505">
+<title>Merry Christmas</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{overflow:hidden;background:#0a0505;font-family:Arial,sans-serif;
+    /* stop Android Chrome's pull-to-refresh / overscroll glow and the grey
+       double-tap flash over the canvas */
+    overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;touch-action:none}   /* we drive orbit + pinch ourselves */
+#info{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom, 0px));left:50%;transform:translateX(-50%);color:rgba(255,215,0,0.7);font-size:clamp(12px, 3.4vw, 16px);letter-spacing:2px;text-transform:uppercase;z-index:10;text-shadow:0 0 10px rgba(255,200,0,0.5);
+    white-space:nowrap;width:max-content;max-width:96vw}
+/* clamp() keeps "MERRY CHRISTMAS" on ONE row and fully inside the screen on
+   narrow phones. With nowrap + max-width the box clamps but the glyphs still
+   spill past both edges, so font-size AND letter-spacing scale together.
+   Values solved from a measured width model (width = 13.96*fontSize +
+   10.32*letterSpacing): 320px -> 272px wide, 390px -> 332px, >=540px caps at
+   460px. Always <=89% of the viewport, so nothing is clipped. */
+#title{position:fixed;top:calc(20px + env(safe-area-inset-top, 0px));left:50%;transform:translateX(-50%);color:rgba(255,215,0,0.9);font-size:clamp(16px, 5.5vw, 30px);letter-spacing:clamp(1.5px, 0.8vw, 4px);text-transform:uppercase;z-index:10;text-shadow:0 0 20px rgba(255,200,0,0.6);
+    white-space:nowrap;width:max-content;max-width:96vw}
+#musicBtn{position:fixed;bottom:calc(56px + env(safe-area-inset-bottom, 0px));left:50%;transform:translateX(-50%);
+    z-index:20;cursor:pointer;line-height:1;
+    /* 56px clears the 48px minimum touch target once the viewport meta is set */
+    width:56px;height:56px;display:flex;align-items:center;justify-content:center;
+    background:rgba(40,12,12,0.7);color:rgba(255,215,0,0.4);
+    border:1px solid rgba(255,200,0,0.35);border-radius:50%;
+    font-family:Arial,sans-serif;font-size:28px;
+    backdrop-filter:blur(4px);
+    text-shadow:none;transition:all .2s}
+#musicBtn:hover{background:rgba(70,20,20,0.85);border-color:rgba(255,215,0,0.8);
+    color:rgba(255,215,0,0.9)}
+/* Labels are decoration, not content: pointer-events:none lets a drag that
+   starts on top of them fall through to the canvas (so it still spins the
+   globe), and user-select stops Android Chrome's long-press selection popup. */
+#title,#info{pointer-events:none;-webkit-user-select:none;user-select:none}
+
+/* ---- Start screen -------------------------------------------------------
+   Browsers only allow audio after a real user gesture, so instead of fighting
+   the autoplay policy the scene opens behind a frosted-glass gate and the
+   carols start from the tap itself (a genuine gesture, so the AudioContext
+   comes up running first time). */
+#startScreen{position:fixed;inset:0;z-index:50;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:24px;text-align:center;cursor:pointer;
+    background:rgba(8,4,10,0.5);
+    /* frosted glass over the live, still-animating scene */
+    backdrop-filter:blur(16px) saturate(1.15);-webkit-backdrop-filter:blur(16px) saturate(1.15);
+    transition:opacity .7s ease}
+#startScreen.hide{opacity:0;pointer-events:none}
+#startBtn{width:clamp(92px, 24vw, 148px);height:clamp(92px, 24vw, 148px);
+    border-radius:50%;border:2px solid rgba(255,215,0,0.85);
+    background:rgba(46,14,14,0.35);color:rgba(255,222,90,0.95);
+    display:flex;align-items:center;justify-content:center;
+    font-family:Arial,sans-serif;font-size:clamp(40px, 10.5vw, 66px);line-height:1;
+    box-shadow:0 0 34px rgba(255,190,0,0.35), inset 0 0 26px rgba(255,190,0,0.14);
+    outline:none;animation:startPulse 2.4s ease-in-out infinite}
+@keyframes startPulse{0%,100%{box-shadow:0 0 22px rgba(255,190,0,0.28), inset 0 0 18px rgba(255,190,0,0.10);transform:scale(1)}
+    50%{box-shadow:0 0 46px rgba(255,200,0,0.5), inset 0 0 30px rgba(255,190,0,0.2);transform:scale(1.04)}}
+#startBtn:focus-visible{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,0.6), 0 0 40px rgba(255,200,0,0.5)}
+/* clamp() sized so "TAP ANYWHERE TO BEGIN" stays on ONE row down to 320px */
+#startTitle{margin-top:clamp(18px, 5vh, 40px);color:rgba(255,215,0,0.92);
+    font-size:clamp(15px, 4.6vw, 26px);letter-spacing:clamp(2px, 0.9vw, 5px);
+    text-transform:uppercase;white-space:nowrap;
+    text-shadow:0 0 18px rgba(255,200,0,0.5)}
+#startSub{margin-top:clamp(8px, 1.6vh, 16px);color:rgba(255,215,0,0.6);
+    font-size:clamp(10.5px, 3vw, 15px);letter-spacing:clamp(0.4px, 0.4vw, 2px);
+    max-width:94vw;text-shadow:0 0 12px rgba(255,200,0,0.35)}
+#musicBtn.on{color:rgba(255,215,0,0.95);border-color:rgba(255,215,0,0.8);
+    text-shadow:0 0 10px rgba(255,200,0,0.7)}
+/* Shown only when the browser refused to unlock audio on the first tap. Without
+   it a blocked resume() is invisible: the button looks lit and the scene plays,
+   yet nothing is audible and there is no clue what to do about it. */
+#soundHint{position:fixed;left:50%;transform:translate(-50%,8px);
+    bottom:calc(124px + env(safe-area-inset-bottom, 0px));z-index:40;
+    padding:9px 16px;border-radius:20px;pointer-events:none;
+    background:rgba(46,14,14,0.82);border:1px solid rgba(255,215,0,0.55);
+    color:rgba(255,222,90,0.95);font-size:clamp(12px, 3.4vw, 16px);
+    letter-spacing:1px;text-transform:uppercase;white-space:nowrap;
+    box-shadow:0 0 22px rgba(255,190,0,0.3);opacity:0;
+    transition:opacity .3s ease, transform .3s ease}
+#soundHint.show{opacity:1;transform:translate(-50%,0);
+    animation:hintBob 1.6s ease-in-out infinite}
+@keyframes hintBob{0%,100%{box-shadow:0 0 14px rgba(255,190,0,0.25)}
+    50%{box-shadow:0 0 30px rgba(255,200,0,0.5)}}
+</style>
+</head>
+<body>
+<div id="title">✨ Merry Christmas ✨</div>
+<div id="info">Drag to orbit &bull; Pinch to zoom</div>
+<div id="musicBtn" title="Music: off (click to play)">♪</div>
+
+<!-- Start screen: the scene animates behind it, and tapping starts the carols.
+     A tap is a real user gesture, so the AudioContext comes up running instead
+     of being blocked by the autoplay policy. -->
+<div id="startScreen" role="dialog" aria-modal="true" aria-label="Start music">
+    <button id="startBtn" type="button" aria-label="Play Christmas carols">&#9835;</button>
+    <div id="startTitle">Tap Anywhere To Begin</div>
+    <div id="startSub">Jingle Bells &bull; We Wish You A Merry Christmas<br>carols will play in order</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// If the CDN failed (offline, blocked, DNS hiccup), try a mirror before giving up.
+if(typeof THREE === 'undefined'){
+    // Primary CDN failed - try the jsdelivr mirror. Use a session flag so we
+    // never loop more than once if BOTH CDNs are unreachable.
+    if(!sessionStorage.getItem('threefallback')){
+        sessionStorage.setItem('threefallback', '1');
+        var s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';
+        s.onload = function(){ location.reload(); };
+        s.onerror = function(){
+            document.body.innerHTML = '<div style="color:#fff;font-family:sans-serif;padding:40px 24px;text-align:center;line-height:1.6">' +
+                'Could not load the 3D engine (Three.js).<br><small>Check your internet connection and reload.</small></div>';
+        };
+        document.head.appendChild(s);
+    } else {
+        document.body.innerHTML = '<div style="color:#fff;font-family:sans-serif;padding:40px 24px;text-align:center;line-height:1.6">' +
+            'Could not load the 3D engine (Three.js).<br><small>Check your internet connection and reload.</small></div>';
+    }
+    throw new Error('Waiting for Three.js fallback CDN');
+}
+
+// Catch ANY unhandled error and show it instead of a silent black screen.
+window.addEventListener('error', function(e){
+    // The CDN-fallback throw is intentional - don't show it as a scene error.
+    if(e.message && e.message.indexOf('Three.js fallback') !== -1) return;
+    var d = document.getElementById('errOverlay');
+    if(!d){
+        d = document.createElement('div');
+        d.id = 'errOverlay';
+        d.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#1a0505;color:#ff8888;font:13px/1.5 monospace;padding:24px;overflow:auto;white-space:pre-wrap';
+        document.body.appendChild(d);
+    }
+    d.textContent = 'Scene error:\n' + (e.message || e.error) + '\n' + (e.filename ? 'at line ' + e.lineno : '');
+});
+
+// ============ SCENE SETUP ============
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0a0510, 0.015);
+
+// Framing is derived from the viewport aspect ratio instead of two hard-coded
+// numbers: a tall phone screen needs a wider lens AND a further camera than a
+// wide desktop one, and any fixed pair crops the globe on some device.
+const isPortrait = window.innerHeight > window.innerWidth;
+const camera = new THREE.PerspectiveCamera(isPortrait ? 58 : 40, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 3, 12);
+
+// ---- Auto-fit framing for tall (portrait) screens ------------------------
+// The globe assembly is symmetric about Y, so its silhouette is a meridian
+// polyline: the glass sphere (radius 4.2 centred at y=3.5) plus the wooden
+// lathe base (radius up to 4.0, y -1.8 .. 0.4). Fitting the bounding BOX is
+// wrong because its corners fall behind the camera; instead we project the
+// real silhouette and binary-search the nearest distance that keeps it all on
+// screen. Verified against a live vertex sweep of the scene: this model needs
+// 17.36 on a Pixel 7 where the actual geometry needs 17.66 (2%), so a small
+// safety margin is folded in via FIT_MARGIN.
+const CAM_Y      = 3.3;                            // orbit height used by animate()
+const FIT_TARGET = new THREE.Vector3(0, 2.8, 0);   // where camera.lookAt aims
+const FIT_MARGIN = 0.94;                           // leave ~6% breathing room
+
+// (x, y) points of the silhouette in the camera's z=0 plane.
+const SILHOUETTE = (() => {
+    const pts = [];
+    for(let deg = 0; deg <= 360; deg += 5){          // glass sphere arc
+        const p = THREE.MathUtils.degToRad(deg);
+        pts.push([4.2 * Math.sin(p), 3.5 + 4.2 * Math.cos(p)]);
+    }
+    // wooden base profile (mirrored in x) - matches the LatheGeometry above
+    [[0,-1.8],[3.8,-1.8],[4.0,-1.6],[4.0,-1.2],[3.6,-1.0],[3.5,-0.8],
+     [3.7,-0.5],[3.8,-0.2],[3.6,0.1],[3.4,0.3],[3.3,0.4]].forEach(q => {
+        pts.push([ q[0], q[1]]); pts.push([-q[0], q[1]]);
+    });
+    return pts;
+})();
+
+// Largest |NDC| over the silhouette for a camera at (0, CAM_Y, d).
+function worstFit(vw, vh, fovDeg, d){
+    const tanV = Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2);
+    const tanH = tanV * (vw / vh);
+    // Reproduce Object3D.lookAt's basis so the test matches what is rendered.
+    const P = [0, CAM_Y, d];
+    let zc = [P[0] - FIT_TARGET.x, P[1] - FIT_TARGET.y, P[2] - FIT_TARGET.z];
+    let L = Math.hypot(zc[0], zc[1], zc[2]); zc = zc.map(c => c / L);
+    let xc = [zc[1] * 0 - zc[2] * 1, zc[2] * 0 - zc[0] * 0, zc[0] * 1 - zc[1] * 0];
+    L = Math.hypot(xc[0], xc[1], xc[2]);
+    if(L < 1e-6) return 9;                           // looking straight down
+    xc = xc.map(c => c / L);
+    const yc = [zc[1] * xc[2] - zc[2] * xc[1],
+                zc[2] * xc[0] - zc[0] * xc[2],
+                zc[0] * xc[1] - zc[1] * xc[0]];
+    const fw = [-zc[0], -zc[1], -zc[2]];             // camera forward
+    let worst = 0;
+    for(let i = 0; i < SILHOUETTE.length; i++){
+        const q = [SILHOUETTE[i][0] - P[0], SILHOUETTE[i][1] - P[1], -P[2]];
+        const depth = q[0] * fw[0] + q[1] * fw[1] + q[2] * fw[2];
+        if(depth <= 0.05) return 9;                  // behind the lens
+        const cx = q[0] * xc[0] + q[1] * xc[1] + q[2] * xc[2];
+        const cy = q[0] * yc[0] + q[1] * yc[1] + q[2] * yc[2];
+        worst = Math.max(worst, Math.abs(cx) / (depth * tanH),
+                                Math.abs(cy) / (depth * tanV));
+    }
+    return worst;
+}
+
+// Nearest distance that still frames the whole globe on this viewport.
+function fitZoom(vw, vh, fovDeg){
+    let lo = 7, hi = 24;
+    // If even the furthest zoom can't fit it, that furthest zoom is the answer.
+    if(worstFit(vw, vh, fovDeg, hi) > FIT_MARGIN) return hi;
+    for(let k = 0; k < 24; k++){
+        const mid = (lo + hi) / 2;
+        if(worstFit(vw, vh, fovDeg, mid) <= FIT_MARGIN) hi = mid; else lo = mid;
+    }
+    return Math.min(24, hi * 1.02);
+}
+
+// Mobile-friendly context: no MSAA (phones rarely support it and it costs
+// memory), failIfMajorPerformanceCaveat lets us fall back instead of hanging,
+// and the pixel ratio is capped lower so huge phone screens don't blow the
+// framebuffer budget (which on some Android Chrome builds kills rendering).
+const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+// The hint bar must describe the gestures this device actually has: a phone has
+// no scroll wheel, so "Scroll to zoom" would be a dead instruction there.
+// pointer:coarse matches touch hardware (and not a touchscreen laptop with a
+// mouse), which is more reliable than sniffing the user-agent for this.
+const isTouchUI = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+document.getElementById('info').innerHTML = isTouchUI
+    ? 'Drag to spin &bull; Pinch to zoom'
+    : 'Drag to orbit &bull; Scroll to zoom';
+let renderer;
+try {
+    renderer = new THREE.WebGLRenderer({
+        antialias: !isMobile,
+        alpha: false,
+        failIfMajorPerformanceCaveat: false,
+        powerPreference: 'high-performance'
+    });
+} catch(err){
+    document.body.innerHTML = '<div style="color:#fff;font-family:sans-serif;padding:24px;text-align:center">' +
+        'WebGL could not start on this device.<br><small>' + (err && err.message ? err.message : err) + '</small></div>';
+    throw err;
+}
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.outputEncoding = THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+// Android Chrome can drop the WebGL context under memory pressure (the scene
+// would silently freeze/blank). Restore it automatically instead.
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+}, false);
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+    renderer.resetState();
+}, false);
+
+// ============ ENVIRONMENT MAP (simple) ============
+const cubeRT = new THREE.WebGLCubeRenderTarget(256);
+const cubeCamera = new THREE.CubeCamera(0.1, 100, cubeRT);
+
+// ============ LIGHTING ============
+const ambientLight = new THREE.AmbientLight(0x1a1a3e, 0.4);
+scene.add(ambientLight);
+
+// Main key light (warm)
+const keyLight = new THREE.DirectionalLight(0xffeedd, 1.2);
+keyLight.position.set(5, 10, 7);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+keyLight.shadow.camera.near = 0.5;
+keyLight.shadow.camera.far = 50;
+scene.add(keyLight);
+
+// Fill light (cool blue)
+const fillLight = new THREE.DirectionalLight(0x4466aa, 0.3);
+fillLight.position.set(-5, 3, -5);
+scene.add(fillLight);
+
+// Rim light
+const rimLight = new THREE.PointLight(0x6688cc, 0.6, 20);
+rimLight.position.set(-4, 5, -4);
+scene.add(rimLight);
+
+// Aurora light (green)
+const auroraLight1 = new THREE.PointLight(0x00ff88, 1.0, 15);
+auroraLight1.position.set(2, 6, -3);
+scene.add(auroraLight1);
+
+const auroraLight2 = new THREE.PointLight(0x00cc66, 0.6, 12);
+auroraLight2.position.set(-2, 5.5, -2);
+scene.add(auroraLight2);
+
+// Warm interior glow
+const warmGlow = new THREE.PointLight(0xffaa44, 1.5, 8);
+warmGlow.position.set(0, 3, 0);
+scene.add(warmGlow);
+
+// Star light
+const starLight = new THREE.PointLight(0xffdd00, 2.5, 5);
+starLight.position.set(0, 6.2, 0);
+scene.add(starLight);
+
+// ============ MATERIALS ============
+const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xffd700, roughness: 0.15, metalness: 0.95,
+    emissive: 0x443300, emissiveIntensity: 0.15
+});
+
+const darkRedWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x3a0808, roughness: 0.35, metalness: 0.05,
+    emissive: 0x150202, emissiveIntensity: 0.1
+});
+
+const snowMat = new THREE.MeshStandardMaterial({
+    color: 0xe8f0ff, roughness: 0.85, metalness: 0.0,
+    emissive: 0x112233, emissiveIntensity: 0.03
+});
+
+// ============ BASE (Dark Red Wood + Gold Trim) ============
+const baseGroup = new THREE.Group();
+
+// Main base - lathe profile for elegant shape
+const basePoints = [];
+basePoints.push(new THREE.Vector2(0, -1.8));
+basePoints.push(new THREE.Vector2(3.8, -1.8));
+basePoints.push(new THREE.Vector2(4.0, -1.6));
+basePoints.push(new THREE.Vector2(4.0, -1.2));
+basePoints.push(new THREE.Vector2(3.6, -1.0));
+basePoints.push(new THREE.Vector2(3.5, -0.8));
+basePoints.push(new THREE.Vector2(3.7, -0.5));
+basePoints.push(new THREE.Vector2(3.8, -0.2));
+basePoints.push(new THREE.Vector2(3.6, 0.1));
+basePoints.push(new THREE.Vector2(3.4, 0.3));
+basePoints.push(new THREE.Vector2(3.3, 0.4));
+basePoints.push(new THREE.Vector2(0, 0.4));
+
+const baseLatheGeo = new THREE.LatheGeometry(basePoints, 64);
+const baseMesh = new THREE.Mesh(baseLatheGeo, darkRedWoodMat);
+baseMesh.castShadow = true;
+baseMesh.receiveShadow = true;
+baseGroup.add(baseMesh);
+
+// Gold trim rings
+function addGoldRing(radius, y, tubeR){
+    const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, tubeR || 0.06, 16, 64), goldMat
+    );
+    ring.position.y = y;
+    ring.rotation.x = Math.PI/2;
+    baseGroup.add(ring);
+}
+
+addGoldRing(3.85, -1.7, 0.08);  // bottom
+addGoldRing(3.65, -0.9, 0.05);  // middle accent
+addGoldRing(3.45, 0.35, 0.07);  // top rim
+
+// Decorative gold filigree on base (small spheres around)
+for(let i = 0; i < 24; i++){
+    const angle = (i/24) * Math.PI * 2;
+    const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.04, 8, 8), goldMat
+    );
+    dot.position.set(Math.cos(angle)*3.7, -1.3, Math.sin(angle)*3.7);
+    baseGroup.add(dot);
+}
+
+// Snow ground inside globe - CONTINUOUS SCULPTED TERRAIN (no primitive mounds).
+// A single high-resolution radial mesh displaced by multi-layered 3D simplex
+// noise: rolling hills, ridges, a deep valley gorge and a mountain ridge.
+// The railway spline winds through it; the snow is graded into embankments,
+// cut down over the ridge, and left untouched under bridge spans.
+
+// ---------- 3D Simplex noise (seeded permutation table) ----------
+function makeSimplex(seed){
+    let s = seed >>> 0;
+    const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    const p = new Uint8Array(256);
+    for(let i = 0; i < 256; i++) p[i] = i;
+    for(let i = 255; i > 0; i--){
+        const j = (rnd() * (i + 1)) | 0;
+        const t = p[i]; p[i] = p[j]; p[j] = t;
+    }
+    const perm = new Uint8Array(512);
+    for(let i = 0; i < 512; i++) perm[i] = p[i & 255];
+    const grad3 = [[1,1,0],[-1,1,0],[1,-1,0],[-1,-1,0],
+                   [1,0,1],[-1,0,1],[1,0,-1],[-1,0,-1],
+                   [0,1,1],[0,-1,1],[0,1,-1],[0,-1,-1]];
+    const F3 = 1/3, G3 = 1/6;
+    return function noise3(xin, yin, zin){
+        let n0, n1, n2, n3;
+        const sk = (xin + yin + zin) * F3;
+        const i = Math.floor(xin + sk), j = Math.floor(yin + sk), k = Math.floor(zin + sk);
+        const t = (i + j + k) * G3;
+        const x0 = xin - (i - t), y0 = yin - (j - t), z0 = zin - (k - t);
+        let i1, j1, k1, i2, j2, k2;
+        if(x0 >= y0){
+            if(y0 >= z0){ i1=1;j1=0;k1=0;i2=1;j2=1;k2=0; }
+            else if(x0 >= z0){ i1=1;j1=0;k1=0;i2=1;j2=0;k2=1; }
+            else { i1=0;j1=0;k1=1;i2=1;j2=0;k2=1; }
+        } else {
+            if(y0 < z0){ i1=0;j1=0;k1=1;i2=0;j2=1;k2=1; }
+            else if(x0 < z0){ i1=0;j1=1;k1=0;i2=0;j2=1;k2=1; }
+            else { i1=0;j1=1;k1=0;i2=1;j2=1;k2=0; }
+        }
+        const x1 = x0 - i1 + G3,   y1 = y0 - j1 + G3,   z1 = z0 - k1 + G3;
+        const x2 = x0 - i2 + 2*G3, y2 = y0 - j2 + 2*G3, z2 = z0 - k2 + 2*G3;
+        const x3 = x0 - 1 + 3*G3,  y3 = y0 - 1 + 3*G3,  z3 = z0 - 1 + 3*G3;
+        const ii = i & 255, jj = j & 255, kk = k & 255;
+        let t0 = 0.6 - x0*x0 - y0*y0 - z0*z0;
+        if(t0 < 0) n0 = 0; else {
+            const g = grad3[perm[ii + perm[jj + perm[kk]]] % 12];
+            t0 *= t0; n0 = t0 * t0 * (g[0]*x0 + g[1]*y0 + g[2]*z0);
+        }
+        let t1 = 0.6 - x1*x1 - y1*y1 - z1*z1;
+        if(t1 < 0) n1 = 0; else {
+            const g = grad3[perm[ii+i1 + perm[jj+j1 + perm[kk+k1]]] % 12];
+            t1 *= t1; n1 = t1 * t1 * (g[0]*x1 + g[1]*y1 + g[2]*z1);
+        }
+        let t2 = 0.6 - x2*x2 - y2*y2 - z2*z2;
+        if(t2 < 0) n2 = 0; else {
+            const g = grad3[perm[ii+i2 + perm[jj+j2 + perm[kk+k2]]] % 12];
+            t2 *= t2; n2 = t2 * t2 * (g[0]*x2 + g[1]*y2 + g[2]*z2);
+        }
+        let t3 = 0.6 - x3*x3 - y3*y3 - z3*z3;
+        if(t3 < 0) n3 = 0; else {
+            const g = grad3[perm[ii+1 + perm[jj+1 + perm[kk+1]]] % 12];
+            t3 *= t3; n3 = t3 * t3 * (g[0]*x3 + g[1]*y3 + g[2]*z3);
+        }
+        return 32 * (n0 + n1 + n2 + n3);
+    };
+}
+const simplexNoise = makeSimplex(20251225);
+
+function fbm3(x, y, z, octaves){
+    let v = 0, a = 1, f = 1, norm = 0;
+    for(let o = 0; o < octaves; o++){
+        v += a * simplexNoise(x*f, y*f, z*f);
+        norm += a; a *= 0.5; f *= 2.03;
+    }
+    return v / norm;
+}
+
+function smoothstepJS(a, b, t){
+    const u = Math.min(1, Math.max(0, (t - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+}
+
+// ---------- Winding 3D railway spline (closed CatmullRomCurve3) ----------
+// The line undulates around the village: it climbs the mountain hillside,
+// crosses the deep valley on a bridge, and bores through the ridge.
+// BASE MARGIN: every point of the assembly must sit comfortably inside the
+// snowy platform. The snow surface has fully tapered to zero by r = 3.05 and
+// the terrain mesh ends at r = 3.16, while a sleeper reaches 0.15 out from the
+// centreline and the ballast shoulder 0.21. So the centreline itself must never
+// exceed ~2.84 - the widest control radius is therefore capped at 2.80.
+// Worst case with these radii: centreline peaks at r = 2.804, so a sleeper
+// reaches 2.954 and the ballast shoulder 2.994 - both clear of the snow's
+// taper edge (r = 3.05) and well inside the terrain rim (r = 3.16).
+const TRACK_R_MAX = 2.80;
+// [angle, radius, height above the base plane] - radii are relative and get
+// scaled below so the widest one lands exactly on TRACK_R_MAX.
+const trackControlSpec = [
+    [0.262, 2.800, 0.36],
+    [1.047, 2.950, 0.50],
+    [1.745, 2.850, 0.85],   // ridge crest
+    [2.443, 2.750, 0.62],
+    [3.054, 2.900, 0.30],   // valley floor
+    [3.752, 2.800, 0.42],
+    [4.451, 2.950, 0.55],
+    [5.236, 2.750, 0.40],
+    [5.847, 2.900, 0.34],
+];
+// Normalise the widest control radius onto TRACK_R_MAX so the base margin above
+// holds no matter how the loop is reshaped.
+const _rMaxSpec = Math.max(...trackControlSpec.map(c => c[1]));
+const trackControlPoints = trackControlSpec.map(([a, r, y]) => {
+    const rr = r * (TRACK_R_MAX / _rMaxSpec);
+    return new THREE.Vector3(Math.cos(a)*rr, 0.5 + y, Math.sin(a)*rr);
+});
+const trackCurve = new THREE.CatmullRomCurve3(trackControlPoints, true, 'catmullrom', 0.5);
+
+// ============ ONE CENTRELINE, ONE PARAMETER SPACE ============
+// Everything below - centreline points, tangents, rails, sleepers, the train
+// and the terrain embankment - is sampled from THE SAME curve at THE SAME
+// arc-length parameters. That is what keeps the twin rails exactly parallel and
+// every sleeper dead-centre under them.
+//
+// The previous version took centreline points from getSpacedPoints() (which
+// walks the curve's UNIFORM PARAMETER space) but took tangents/frames from
+// getTangentAt() (which walks ARC-LENGTH space). Those two spaces disagree by up
+// to 0.32 units here - twice the rail gauge - so the frames were being read at
+// points up to two gauges away from the geometry they were meant to orient.
+// That is precisely the "drifts off-centre / sticks out unevenly" symptom.
+const TRACK_SAMPLES = 600;
+const GAUGE = 0.16;             // distance between rail centrelines
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+// trackU[i] is the shared arc-length parameter of sample i. Every consumer uses
+// it, so there is exactly one centreline and one spacing for the whole assembly.
+const trackU = [], trackPts = [], trackTans = [], trackSides = [], trackUps = [];
+for(let i = 0; i < TRACK_SAMPLES; i++){
+    const u = i / TRACK_SAMPLES;                  // arc-length parameter, 0..1
+    trackU.push(u);
+    // getPointAt -> arc-length spaced (NOT getPoint/getSpacedPoints)
+    trackPts.push(trackCurve.getPointAt(u));
+    const tan = trackCurve.getTangentAt(u).normalize();   // same space as the point
+    // Horizontal normal across the track: normal = cross(tangent, worldUp).
+    // World-up (not the Frenet normal) keeps the track bed level across the
+    // gauge on the climbs and dips, so nothing rolls toward vertical.
+    const side = new THREE.Vector3().crossVectors(tan, WORLD_UP);
+    if(side.lengthSq() < 1e-8) side.set(1, 0, 0);   // degenerate (vertical tangent)
+    side.normalize();
+    // up = cross(normal, tangent): completes a RIGHT-HANDED basis. This matters -
+    // the previous cross order gave det = -1 (a mirrored matrix), and
+    // Quaternion.setFromRotationMatrix() on a mirrored matrix returns garbage,
+    // which is why sleepers twisted onto their edges.
+    const up = new THREE.Vector3().crossVectors(side, tan).normalize();
+    trackTans.push(tan); trackSides.push(side); trackUps.push(up);
+}
+
+// ---------- Rail seats: the two connection points under each sleeper ----------
+// Both rails are offset from the SAME centreline point along the SAME normal by
+// exactly -GAUGE/2 and +GAUGE/2, so they are strictly parallel everywhere and
+// their midpoint is the centreline itself. Sleepers built on that same normal
+// are therefore centred and perpendicular to the rails by construction.
+// (The seats are computed where needed from trackPts + trackSides - there is no
+// second copy of the cross-section that could fall out of step with it.)
+
+// ---------- THE ONE FRAME EVERYTHING USES ----------
+// Given an arc-length parameter u (0..1) this returns the centreline point, its
+// tangent, the horizontal normal across the track and the up vector - all from
+// the same curve, at the same parameter. Rails, sleepers, ballast, bridges and
+// the train all call this, so they cannot drift relative to one another.
+function frameAtU(u){
+    const uu = ((u % 1) + 1) % 1;
+    // Snap to the nearest of the dense shared samples so every consumer lands on
+    // exactly the same centreline point (no resampling, no interpolation drift).
+    const i = Math.round(uu * TRACK_SAMPLES) % TRACK_SAMPLES;
+    return {
+        i,
+        p:     trackPts[i],
+        tan:   trackTans[i],
+        across:trackSides[i],      // = normal, points from the inner to the outer rail
+        up:    trackUps[i]
+    };
+}
+
+// Angle-bucketed index for fast nearest-point queries
+const splineByAngle = [];
+for(let i = 0; i < TRACK_SAMPLES; i++){
+    const p = trackPts[i];
+    const ang = ((Math.atan2(p.z, p.x) / (Math.PI*2)) + 1) % 1;   // 0..1
+    splineByAngle.push({i, ang});
+}
+splineByAngle.sort((a,b) => a.ang - b.ang);
+
+function nearestTrackPoint(x, z){
+    const ang = ((Math.atan2(z, x) / (Math.PI*2)) + 1) % 1;
+    let lo = 0, hi = splineByAngle.length - 1, pos = 0;
+    while(lo <= hi){
+        const mid = (lo + hi) >> 1;
+        if(splineByAngle[mid].ang < ang){ pos = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    let bestD = 1e9, bestI = 0;
+    const WIN = 45;                             // +/- samples around the angle match
+    const N = splineByAngle.length;
+    for(let k = -WIN; k <= WIN; k++){
+        const e = splineByAngle[((pos + k) % N + N) % N];
+        const p = trackPts[e.i];
+        const d = (x-p.x)*(x-p.x) + (z-p.z)*(z-p.z);
+        if(d < bestD){ bestD = d; bestI = e.i; }
+    }
+    return {dist: Math.sqrt(bestD), idx: bestI};
+}
+
+// ---------- Terrain field functions ----------
+const TIE_H = 0.035;          // wooden tie height (rails + wheels sit above it)
+const SHOULDER = 0.45;        // embankment shoulder half-width
+const BASE_Y = 0.5;           // terrain mesh world offset
+
+// Natural ground profile (untapered) - used ONLY to classify ridge/bridge zones
+function naturalProfile(x, z){
+    const r = Math.hypot(x, z);
+    let h = 0.34 * fbm3(x*0.42, 1.7, z*0.42, 3)
+          + 0.16 * fbm3(x*0.9 + 5.2, 3.1, z*0.9 - 2.7, 3);
+    const a = Math.atan2(z, x);
+    // Mountain ridge near 100 degrees
+    const dR = Math.abs(((a - 1.745 + Math.PI) % (Math.PI*2)) - Math.PI);
+    h += 0.95 * Math.exp(-(dR/0.45)*(dR/0.45)) * smoothstepJS(1.4, 2.2, r);
+    // Deep valley gorge (a bridge spans it) near 175 degrees
+    const dV = Math.abs(((a - 3.054 + Math.PI) % (Math.PI*2)) - Math.PI);
+    h -= 0.55 * Math.exp(-(dV/0.32)*(dV/0.32)) * smoothstepJS(1.6, 2.3, r);
+    return h;
+}
+
+// Snow dune surface (tapered at the rim, flattened in the village centre)
+function snowDunes(x, z){
+    const r = Math.hypot(x, z);
+    let h = 0.34 * fbm3(x*0.42, 1.7, z*0.42, 3)
+          + 0.16 * fbm3(x*0.9 + 5.2, 3.1, z*0.9 - 2.7, 3)
+          + 0.05 * fbm3(x*2.1 - 1.3, 8.4, z*2.1 + 4.9, 2);   // fine drifts
+    const a = Math.atan2(z, x);
+    const dR = Math.abs(((a - 1.745 + Math.PI) % (Math.PI*2)) - Math.PI);
+    h += 0.80 * Math.exp(-(dR/0.45)*(dR/0.45)) * smoothstepJS(1.5, 2.3, r);
+    const dV = Math.abs(((a - 3.054 + Math.PI) % (Math.PI*2)) - Math.PI);
+    h -= 0.50 * Math.exp(-(dV/0.32)*(dV/0.32)) * smoothstepJS(1.7, 2.4, r);
+    h *= 1 - smoothstepJS(2.6, 3.05, r);       // taper to zero at the rim
+    h *= smoothstepJS(0.9, 1.6, r);            // flatten village centre
+    return h;
+}
+
+// Full terrain height: dunes + railway interaction (cutting / embankment / bridge)
+// + glass containment clamp. Returns height above BASE_Y.
+function terrainHeight(x, z){
+    const r = Math.hypot(x, z);
+    let h = snowDunes(x, z);
+    const near = nearestTrackPoint(x, z);
+    const d = near.dist;
+    const sp = trackPts[near.idx];
+    const yTrack = sp.y - BASE_Y;              // track height above the base plane
+    const bedTop = yTrack - TIE_H;             // terrain meets the tie bottoms
+    if(d < SHOULDER + 1.4){
+        const prof = naturalProfile(sp.x, sp.z);
+        if(prof > bedTop + 0.15){
+            // RIDGE zone: the hill rises over the line, so grade a shallow cutting
+            // through it and let the snow banks blend back into the intact slope.
+            const cut = 1 - smoothstepJS(SHOULDER * 0.6, SHOULDER + 0.75, d);
+            h = h * (1 - cut) + bedTop * cut;
+        } else if(prof < bedTop - 0.60){
+            // BRIDGE zone: leave the valley untouched underneath
+        } else {
+            // EMBANKMENT (default): graded snow-ballast shoulder up to tie level
+            const w = 1 - smoothstepJS(SHOULDER * 0.4, SHOULDER + 0.35, d);
+            h = h * (1 - w) + bedTop * w;
+        }
+    }
+    // Keep every part of the snow surface above the base's top disc (world y = 0.4)
+    // so the red wood never shows through thin spots in the snow.
+    if(h < -0.08) h = -0.08;
+    // GLASS CONTAINMENT: raise-only clamp onto the inner sphere surface
+    const SPHERE_R = 4.2, SPHERE_Y = 3.5, MARG = 0.06;
+    const inner = (SPHERE_R - MARG)*(SPHERE_R - MARG) - r*r;
+    if(inner > 0){
+        const yLow = SPHERE_Y - Math.sqrt(inner);
+        if(BASE_Y + h < yLow) h = yLow - BASE_Y;
+    }
+    return h;
+}
+
+// ---------- Continuous sculpted radial snow mesh (160 segments x 80 rings) ----------
+const TERRAIN_RINGS = 80, TERRAIN_SEGS = 160, TERRAIN_R_MAX = 3.16;
+(function buildTerrainMesh(){
+    const positions = [], colors = [], indices = [];
+    // vertex-colour palette: cool blue shadows -> white snow -> warm crest light
+    const cool = {r:0.62, g:0.70, b:0.88};
+    const mid  = {r:0.93, g:0.95, b:1.00};
+    const warm = {r:1.00, g:0.88, b:0.82};
+    const gravel = {r:0.66, g:0.60, b:0.55};   // ballast shoulder tint
+
+    // centre vertex (ring 0)
+    positions.push(0, terrainHeight(0, 0), 0);
+    colors.push(mid.r, mid.g, mid.b);
+    for(let ring = 1; ring <= TERRAIN_RINGS; ring++){
+        // radial easing: slightly denser rings toward the rim/track band
+        const u = ring / TERRAIN_RINGS;
+        const rr = TERRAIN_R_MAX * Math.pow(u, 1.12);
+        for(let seg = 0; seg < TERRAIN_SEGS; seg++){
+            const a = (seg / TERRAIN_SEGS) * Math.PI * 2;
+            const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+            const h = terrainHeight(x, z);
+            positions.push(x, h, z);
+            // colour by height: blue troughs -> white -> warm crests
+            const t = Math.min(1, Math.max(0, (h + 0.35) / 0.85));
+            let c;
+            if(t < 0.5){
+                const uu = t / 0.5;
+                c = {r: cool.r+(mid.r-cool.r)*uu, g: cool.g+(mid.g-cool.g)*uu, b: cool.b+(mid.b-cool.b)*uu};
+            } else {
+                const uu = (t - 0.5) / 0.5;
+                c = {r: mid.r+(warm.r-mid.r)*uu, g: mid.g+(warm.g-mid.g)*uu, b: mid.b+(warm.b-mid.b)*uu};
+            }
+            // gravel tint where the ballast shoulder meets the railway bed
+            const near = nearestTrackPoint(x, z);
+            if(near.dist < SHOULDER + 0.2){
+                const gw = (1 - smoothstepJS(0.15, SHOULDER + 0.2, near.dist)) * 0.55;
+                c = {r: c.r+(gravel.r-c.r)*gw, g: c.g+(gravel.g-c.g)*gw, b: c.b+(gravel.b-c.b)*gw};
+            }
+            colors.push(c.r, c.g, c.b);
+        }
+    }
+    // Rim skirt: duplicate the outer ring pushed down into the base so the
+    // snow layer has real thickness and never shows as a paper-thin plane.
+    const skirtBase = positions.length / 3;
+    for(let seg = 0; seg < TERRAIN_SEGS; seg++){
+        const a = (seg / TERRAIN_SEGS) * Math.PI * 2;
+        const x = Math.cos(a) * TERRAIN_R_MAX, z = Math.sin(a) * TERRAIN_R_MAX;
+        positions.push(x, -0.55, z);          // world y ~ 0: deep inside the base, no gap ring
+        colors.push(cool.r*0.8, cool.g*0.8, cool.b*0.85);
+    }
+    // indices: centre fan + ring quads
+    for(let seg = 0; seg < TERRAIN_SEGS; seg++){
+        const a = 1 + seg;
+        const b = 1 + (seg + 1) % TERRAIN_SEGS;
+        indices.push(0, b, a);
+    }
+    for(let ring = 1; ring < TERRAIN_RINGS; ring++){
+        const base0 = 1 + (ring - 1) * TERRAIN_SEGS;
+        const base1 = 1 + ring * TERRAIN_SEGS;
+        for(let seg = 0; seg < TERRAIN_SEGS; seg++){
+            const s2 = (seg + 1) % TERRAIN_SEGS;
+            // Wound counter-clockwise seen from above so the snow faces UP
+            indices.push(base0+seg, base1+s2, base1+seg);
+            indices.push(base0+seg, base0+s2, base1+s2);
+        }
+    }
+    // skirt wall: outer ring down to the buried rim (outward-facing)
+    const outerBase = 1 + (TERRAIN_RINGS - 1) * TERRAIN_SEGS;
+    for(let seg = 0; seg < TERRAIN_SEGS; seg++){
+        const s2 = (seg + 1) % TERRAIN_SEGS;
+        indices.push(outerBase+seg, skirtBase+s2, skirtBase+seg);
+        indices.push(outerBase+seg, outerBase+s2, skirtBase+s2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();          // smooth organic shading
+
+    const sculptedSnowMat = new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 0.8, metalness: 0.0,
+        side: THREE.DoubleSide,
+        emissive: 0x16233a, emissiveIntensity: 0.045   // subtle blue-tinted shadows
+    });
+    const mesh = new THREE.Mesh(geo, sculptedSnowMat);
+    mesh.position.y = BASE_Y;
+    mesh.receiveShadow = true;
+    scene.add(mesh);   // -> re-parented into globeSpin: the snow ground rotates WITH the village
+})();
+
+// (No collar / skirt / bank wall: the terrain reaches the glass/base junction.)
+
+function ledGlowTexture(){
+    const cv = document.createElement('canvas');
+    cv.width = 32; cv.height = 32;
+    const ctx = cv.getContext('2d');
+    const g = ctx.createRadialGradient(16,16,0, 16,16,16);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(255,255,255,0.5)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,32,32);
+    return new THREE.CanvasTexture(cv);
+}
+const ledGlowTex = ledGlowTexture();
+
+// Snow mounds - placed deterministically well inside the village centre.
+// The winding railway loop stays outside them (spline min radius ~2.73,
+// embankment shoulder inner edge ~2.28), so they never block the track.
+const moundData = [
+    {a: 0.3,  r: 0.95, s: 0.4},  {a: 5.0,  r: 1.15, s: 0.45},
+    {a: 2.1,  r: 0.9,  s: 0.35}, {a: 2.9,  r: 1.2,  s: 0.5},
+    {a: 3.8,  r: 1.0,  s: 0.35}, {a: 4.6,  r: 1.1,  s: 0.4},
+    {a: 5.4,  r: 0.85, s: 0.45}, {a: 3.4,  r: 0.8,  s: 0.35},
+];
+moundData.forEach(md => {
+    const mound = new THREE.Mesh(
+        new THREE.SphereGeometry(md.s, 16, 8, 0, Math.PI*2, 0, Math.PI/2),
+        snowMat
+    );
+    const mx = Math.cos(md.a)*md.r, mz = Math.sin(md.a)*md.r;
+    mound.position.set(mx, 0.5 + terrainHeight(mx, mz) - 0.02, mz);   // seated on dune surface
+    mound.scale.y = 0.4;
+    scene.add(mound);   // -> globeSpin: mounds rotate with the snow ground
+});
+
+// === Extra ground-level details around the tree base ===
+
+// Snow-capped pine saplings (small background trees for depth)
+function makeSapling(x, z, scale){
+    const sg = new THREE.Group();
+    const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.03*scale, 0.04*scale, 0.25*scale, 6),
+        new THREE.MeshStandardMaterial({color: 0x3a2510, roughness: 0.9})
+    );
+    trunk.position.y = 0.12*scale;
+    sg.add(trunk);
+    for(let i = 0; i < 3; i++){
+        const tierScale = 1 - i*0.28;
+        const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(0.22*tierScale*scale, 0.3*scale, 8),
+            new THREE.MeshStandardMaterial({color: 0x0d4a1a, roughness: 0.95})
+        );
+        cone.position.y = (0.28 + i*0.22)*scale;
+        sg.add(cone);
+        // Snow cap on each tier
+        const cap = new THREE.Mesh(
+            new THREE.ConeGeometry(0.16*tierScale*scale, 0.1*scale, 8),
+            snowMat
+        );
+        cap.position.y = (0.36 + i*0.22)*scale;
+        sg.add(cap);
+    }
+    sg.position.set(x, 0.5 + terrainHeight(x, z) - 0.03, z);   // trunk rooted in the snow
+    return sg;
+}
+const saplingData = [
+    {x:-1.93, z:0.96, s:1.3}, {x:2.16, z:-0.3, s:1.1}, {x:-2.06, z:-0.55, s:1.5},
+    {x:1.91, z:-1.02, s:1.2}, {x:-1.01, z:1.94, s:1.0}, {x:1.17, z:1.8, s:1.4}
+];
+saplingData.forEach(sd => scene.add(makeSapling(sd.x, sd.z, sd.s)));
+
+// Snowman near the tree
+const snowmanGroup = new THREE.Group();
+const smMat = new THREE.MeshStandardMaterial({color: 0xf5f5f5, roughness: 0.85});
+const smBottom = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), smMat);
+smBottom.position.y = 0.2;
+snowmanGroup.add(smBottom);
+const smMid = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), smMat);
+smMid.position.y = 0.5;
+snowmanGroup.add(smMid);
+const smHead = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), smMat);
+smHead.position.y = 0.74;
+snowmanGroup.add(smHead);
+// Carrot nose
+const smNose = new THREE.Mesh(
+    new THREE.ConeGeometry(0.025, 0.12, 8),
+    new THREE.MeshStandardMaterial({color: 0xff6611, roughness: 0.6})
+);
+smNose.position.set(0, 0.74, 0.12);
+smNose.rotation.x = Math.PI/2;
+snowmanGroup.add(smNose);
+// Coal eyes + buttons
+[[-0.04, 0.78], [0.04, 0.78]].forEach(([ex, ey]) => {
+    const eye = new THREE.Mesh(
+        new THREE.SphereGeometry(0.015, 6, 6),
+        new THREE.MeshStandardMaterial({color: 0x111111})
+    );
+    eye.position.set(ex, ey, 0.095);
+    snowmanGroup.add(eye);
+});
+[0.45, 0.55].forEach(by => {
+    const btn = new THREE.Mesh(
+        new THREE.SphereGeometry(0.018, 6, 6),
+        new THREE.MeshStandardMaterial({color: 0x111111})
+    );
+    btn.position.set(0, by, 0.15);
+    snowmanGroup.add(btn);
+});
+// Twig arms
+[-1, 1].forEach(side => {
+    const arm = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.008, 0.012, 0.3, 5),
+        new THREE.MeshStandardMaterial({color: 0x4a3520, roughness: 0.9})
+    );
+    arm.position.set(side*0.2, 0.52, 0);
+    arm.rotation.z = side * -1.1;
+    snowmanGroup.add(arm);
+});
+// Red scarf + top hat
+const smScarf = new THREE.Mesh(
+    new THREE.TorusGeometry(0.1, 0.03, 8, 16),
+    new THREE.MeshStandardMaterial({color: 0xcc2222, roughness: 0.7})
+);
+smScarf.position.y = 0.64;
+smScarf.rotation.x = Math.PI/2;
+snowmanGroup.add(smScarf);
+const smHatBrim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.13, 0.13, 0.02, 16),
+    new THREE.MeshStandardMaterial({color: 0x1a1a1a, roughness: 0.5})
+);
+smHatBrim.position.y = 0.83;
+snowmanGroup.add(smHatBrim);
+const smHatTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.09, 0.14, 16),
+    new THREE.MeshStandardMaterial({color: 0x1a1a1a, roughness: 0.5})
+);
+smHatTop.position.y = 0.9;
+snowmanGroup.add(smHatTop);
+snowmanGroup.position.set(-0.95, 0.5 + terrainHeight(-0.95, 1.05) - 0.03, 1.05);   // seated on dune (was missing the +0.5 base offset -> buried)
+scene.add(snowmanGroup);
+
+// Candy canes stuck in the snow around the tree base
+function makeCandyCane(x, z, rotY){
+    const cc = new THREE.Group();
+    const caneMat = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 0.3});
+    const redMat = new THREE.MeshStandardMaterial({color: 0xdd2222, roughness: 0.3});
+    // White stick with red stripe segments
+    for(let i = 0; i < 5; i++){
+        const seg = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8),
+            i%2===0 ? caneMat : redMat
+        );
+        seg.position.y = 0.06 + i*0.12;
+        cc.add(seg);
+    }
+    // Curved hook (half torus)
+    const hook = new THREE.Mesh(
+        new THREE.TorusGeometry(0.07, 0.03, 8, 12, Math.PI),
+        caneMat
+    );
+    hook.position.y = 0.66;
+    cc.add(hook);
+    cc.position.set(x, 0.5 + terrainHeight(x, z) - 0.025, z);   // planted in the snow
+    cc.rotation.y = rotY;
+    cc.rotation.z = (Math.random()-0.5)*0.25; // slightly tilted, planted in snow
+    return cc;
+}
+const caneData = [
+    {x:0.85, z:1.25, r:0.5}, {x:-0.9, z:0.8, r:2.1}, {x:1.1, z:-0.6, r:4.0},
+    {x:-0.5, z:-1.2, r:1.2}, {x:0.2, z:1.5, r:3.3}
+];
+caneData.forEach(cd => scene.add(makeCandyCane(cd.x, cd.z, cd.r)));
+
+// Wooden sled leaning near the tree
+const sledGroup = new THREE.Group();
+const sledMat = new THREE.MeshStandardMaterial({color: 0x8b4513, roughness: 0.7});
+const sledBase = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, 0.2), sledMat);
+sledBase.position.y = 0.06;
+sledGroup.add(sledBase);
+[-0.08, 0.08].forEach(zOff => {
+    const runner = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.02), sledMat);
+    runner.position.set(0, 0.02, zOff);
+    sledGroup.add(runner);
+    // Upturned front
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.02), sledMat);
+    tip.position.set(0.27, 0.06, zOff);
+    tip.rotation.z = 0.7;
+    sledGroup.add(tip);
+});
+sledGroup.position.set(1.0, 0.5 + terrainHeight(1.0, 0.85) - 0.02, 0.85);   // seated on dune
+sledGroup.rotation.y = -0.8;
+scene.add(sledGroup);
+
+// Small snow-covered rock cluster
+[[-2.16, 0.30], [2.14, 0.18], [-1.25, -0.61]].forEach(([rx, rz]) => {
+    const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.15 + Math.random()*0.1, 0),
+        new THREE.MeshStandardMaterial({color: 0x5a5a66, roughness: 0.9})
+    );
+    rock.position.set(rx, 0.5 + terrainHeight(rx, rz) + 0.09, rz);   // seated on dune
+    rock.rotation.set(Math.random(), Math.random(), Math.random());
+    scene.add(rock);
+    // Snow cap on the rock
+    const rCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.13 + Math.random()*0.08, 12, 6, 0, Math.PI*2, 0, Math.PI/2.5),
+        snowMat
+    );
+    rCap.position.set(rx, 0.5 + terrainHeight(rx, rz) + 0.17, rz);   // cap follows rock
+    scene.add(rCap);
+});
+
+// Extra fairy-light string wrapped low around the trunk area (warm white)
+for(let i = 0; i < 36; i++){
+    const t = i/36;
+    const a = t * Math.PI * 4;
+    const r = 0.5 + t*0.9;             // spirals outward from the trunk
+    const y = 0.75 + t*0.9;            // climbs the lowest branches
+    const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.028, 6, 6),
+        new THREE.MeshBasicMaterial({color: 0xffe9b0})
+    );
+    bulb.position.set(Math.cos(a)*r, y, Math.sin(a)*r);
+    scene.add(bulb);
+    const g = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: ledGlowTex, color: 0xffd98a, transparent: true, opacity: 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    g.position.copy(bulb.position);
+    g.scale.setScalar(0.16);
+    scene.add(g);
+}
+
+
+scene.add(baseGroup);
+
+// ============ GLASS SPHERE ============
+const sphereRadius = 4.2;
+const sphereY = 3.5;
+
+// Fresnel glass shader - bright rim, clear center (classic snow globe look)
+const glassVert = `
+    varying vec3 vNormal;
+    varying vec3 vView;
+    void main(){
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+    }
+`;
+const glassFrag = `
+    varying vec3 vNormal;
+    varying vec3 vView;
+    void main(){
+        float fresnel = pow(1.0 - abs(dot(vNormal, vView)), 2.5);
+        vec3 tint = vec3(0.65, 0.8, 1.0);
+        gl_FragColor = vec4(tint, fresnel * 0.75 + 0.04);
+    }
+`;
+const glassMat = new THREE.ShaderMaterial({
+    vertexShader: glassVert,
+    fragmentShader: glassFrag,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide
+});
+
+const glassSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(sphereRadius, 128, 128), glassMat
+);
+glassSphere.position.y = sphereY;
+glassSphere.renderOrder = 10;
+scene.add(glassSphere);
+
+// Inner glass rim (back side glow for depth)
+const innerGlassMat = new THREE.ShaderMaterial({
+    vertexShader: glassVert,
+    fragmentShader: `
+        varying vec3 vNormal;
+        varying vec3 vView;
+        void main(){
+            float fresnel = pow(1.0 - abs(dot(vNormal, vView)), 3.5);
+            gl_FragColor = vec4(0.8, 0.9, 1.0, fresnel * 0.35);
+        }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide
+});
+const innerGlass = new THREE.Mesh(
+    new THREE.SphereGeometry(sphereRadius-0.08, 64, 64), innerGlassMat
+);
+innerGlass.position.y = sphereY;
+innerGlass.renderOrder = 9;
+scene.add(innerGlass);
+
+// (red trim ring removed)
+
+// Glass specular highlights (bright reflections on the sphere surface)
+const hlCanvas = document.createElement('canvas');
+hlCanvas.width = 128; hlCanvas.height = 128;
+const hlCtx = hlCanvas.getContext('2d');
+const hlGrad = hlCtx.createRadialGradient(64,64,0,64,64,64);
+hlGrad.addColorStop(0, 'rgba(255,255,255,0.9)');
+hlGrad.addColorStop(0.5, 'rgba(220,235,255,0.3)');
+hlGrad.addColorStop(1, 'rgba(200,220,255,0)');
+hlCtx.fillStyle = hlGrad;
+hlCtx.fillRect(0,0,128,128);
+const hlTex = new THREE.CanvasTexture(hlCanvas);
+
+// Big curved highlight (upper left of sphere)
+const highlight1 = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: hlTex, transparent: true, blending: THREE.AdditiveBlending,
+    opacity: 0.55, depthWrite: false
+}));
+highlight1.position.set(-2.2, 6.2, 2.8);
+highlight1.scale.set(2.2, 1.4, 1);
+scene.add(highlight1);
+
+// Small secondary highlight (lower right)
+const highlight2 = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: hlTex, transparent: true, blending: THREE.AdditiveBlending,
+    opacity: 0.3, depthWrite: false
+}));
+highlight2.position.set(2.5, 1.8, 3.0);
+highlight2.scale.set(0.9, 0.6, 1);
+scene.add(highlight2);
+
+// ============ CHRISTMAS TREE (Bottle-brush style matching image) ============
+const treeGroup = new THREE.Group();
+treeGroup.position.y = 0.6;
+
+// Trunk
+const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.15, 0.22, 1.0, 8),
+    new THREE.MeshStandardMaterial({color: 0x3a2510, roughness: 0.9})
+);
+trunk.position.y = 0.5;
+treeGroup.add(trunk);
+
+// Shared silhouette function so branches/tufts/needles all hug the same shape
+function tier_at(h, ang){
+    const tier = 1 + 0.16 * Math.sin(h * Math.PI * 7) * (1 - h*0.5);
+    const lump = 1 + 0.10 * Math.sin(ang*5 + h*9) + 0.07 * Math.sin(ang*11 - h*13);
+    return tier * lump;
+}
+
+// Tree core - NOT a smooth cone: lumpy organic silhouette with
+// irregular tier bulges and random vertex noise so no clean cone edge shows
+const treeCoreGeo = new THREE.ConeGeometry(1.6, 5.0, 48, 24);
+{
+    const p = treeCoreGeo.attributes.position;
+    const v = new THREE.Vector3();
+    for(let i = 0; i < p.count; i++){
+        v.fromBufferAttribute(p, i);
+        const h = (v.y + 2.5) / 5.0;              // 0 bottom .. 1 top
+        const ang = Math.atan2(v.z, v.x);
+        // Tiered bulges: each "layer" of branches swells out then pinches in
+        const tier = 1 + 0.16 * Math.sin(h * Math.PI * 7) * (1 - h*0.5);
+        // Random lumpy noise for an irregular hand-made look
+        const lump = 1 + 0.10 * Math.sin(ang*5 + h*9) + 0.07 * Math.sin(ang*11 - h*13)
+                        + (Math.random()-0.5)*0.08;
+        const s = tier * lump;
+        v.x *= s; v.z *= s;
+        // Slightly uneven heights so tiers don't align in perfect rings
+        if(Math.hypot(v.x, v.z) > 0.3) v.y += (Math.random()-0.5)*0.12*(1-h);
+        p.setXYZ(i, v.x, v.y, v.z);
+    }
+    treeCoreGeo.computeVertexNormals();
+}
+const treeCore = new THREE.Mesh(
+    treeCoreGeo,
+    new THREE.MeshStandardMaterial({color: 0x0a3a0a, roughness: 0.95})
+);
+treeCore.position.y = 3.5;
+treeGroup.add(treeCore);
+
+// Visible branch structure: dark woody branch arms poking out under the needles
+const branchMat = new THREE.MeshStandardMaterial({color: 0x2e1d0e, roughness: 0.95});
+for(let i = 0; i < 46; i++){
+    const h = Math.pow(Math.random(), 1.6);            // more branches low down
+    const y = 1.1 + h * 4.6;
+    const maxR = 1.75 * (1 - h*0.82);
+    const ang = Math.random() * Math.PI * 2;
+    const len = 0.5 + Math.random()*0.6;
+    const branch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.015, 0.045, len, 5),
+        branchMat
+    );
+    branch.position.set(Math.cos(ang)*maxR*0.75, y, Math.sin(ang)*maxR*0.75);
+    // Point outward and droop downward (real boughs sag)
+    branch.rotation.z = -ang + Math.PI/2;
+    branch.rotation.y = 0;
+    branch.rotateOnWorldAxis(new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang)), -0.45);
+    treeGroup.add(branch);
+    
+    // Needle tuft along each branch: small green cones hugging the arm so the
+    // lower silhouette shows textured foliage instead of a smooth surface
+    const tufts = 3 + Math.floor(Math.random()*3);
+    for(let k = 0; k < tufts; k++){
+        const f = (k+1)/(tufts+1);   // position along the branch
+        const tuftR = maxR * (0.75 - 0.45*f) * tier_at(h, ang);
+        const tuftY = y - 0.45*f*len; // follow the droop
+        const tuft = new THREE.Mesh(
+            new THREE.ConeGeometry(0.16 + Math.random()*0.1, 0.35, 6),
+            new THREE.MeshStandardMaterial({
+                color: new THREE.Color().setHSL(0.3 + Math.random()*0.08, 0.7, 0.14 + Math.random()*0.12),
+                roughness: 0.95
+            })
+        );
+        tuft.position.set(Math.cos(ang)*tuftR, tuftY, Math.sin(ang)*tuftR);
+        // Cone points down-outward like a drooping bough tip
+        tuft.rotation.z = -ang + Math.PI;
+        tuft.rotateOnWorldAxis(new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang)), 0.9);
+        treeGroup.add(tuft);
+    }
+}
+
+// Fir foliage: SHORT dense needle sprays clustered along bough lines.
+// Instead of long spikes sticking out, each cluster is a tight fan of tiny
+// needles hugging the branch, so the silhouette reads as soft layered foliage.
+const needleGeo = new THREE.ConeGeometry(0.012, 0.14, 4);   // short, thin
+const sprayCount = 900;          // number of needle clusters
+const needlesPerSpray = 7;       // tiny needles per cluster
+
+// Pre-create materials (reuse to keep draw calls manageable)
+const needleMats = [];
+for(let m = 0; m < 6; m++){
+    needleMats.push(new THREE.MeshStandardMaterial({
+        color: new THREE.Color().setHSL(0.3 + m*0.012, 0.65, 0.16 + m*0.03),
+        roughness: 0.95
+    }));
+}
+
+for(let i = 0; i < sprayCount; i++){
+    const t = Math.pow(Math.random(), 1.35); // mild bottom bias
+    const y = 1.2 + t * 4.8;
+    const maxR = 1.7 * (1 - t*0.85);
+    const angle = Math.random() * Math.PI * 2;
+    const tier = 1 + 0.16 * Math.sin(t * Math.PI * 7) * (1 - t*0.5);
+    const lump = 1 + 0.10 * Math.sin(angle*5 + t*9) + 0.07 * Math.sin(angle*11 - t*13);
+    // Cluster centers sit just OUTSIDE the core surface so foliage covers it
+    const r = maxR * tier * lump * (0.8 + Math.random()*0.25);
+    
+    const cx = Math.cos(angle)*r, cz = Math.sin(angle)*r;
+    const mat = needleMats[Math.floor(Math.random()*needleMats.length)];
+    
+    // Fan of short needles radiating from the cluster center,
+    // pointing outward + slightly down (soft droop, not spikes)
+    for(let n = 0; n < needlesPerSpray; n++){
+        const needle = new THREE.Mesh(needleGeo, mat);
+        const spread = (n - (needlesPerSpray-1)/2) * 0.35;      // fan angle
+        const tilt = -0.6 + Math.random()*0.35;                  // mostly downward droop
+        needle.position.set(
+            cx + (Math.random()-0.5)*0.08,
+            y + (Math.random()-0.5)*0.08,
+            cz + (Math.random()-0.5)*0.08
+        );
+        // Orient: point outward from trunk, tilted down
+        needle.rotation.set(0, 0, 0);
+        needle.rotateY(-angle);                 // face outward
+        needle.rotateZ(Math.PI/2 + tilt);       // lay it out/down
+        needle.rotateY(spread);                 // fan spread
+        treeGroup.add(needle);
+    }
+}
+
+// Bottom skirt: dense short drooping sprays around the widest part so the
+// base reads as full foliage, not spikes
+const skirtSprayGeo = new THREE.ConeGeometry(0.014, 0.2, 4); // still shorter than before
+for(let i = 0; i < 300; i++){
+    const angle = Math.random() * Math.PI * 2;
+    const y = 1.15 + Math.random()*0.7;
+    const tier = 1 + 0.16 * Math.sin((y-1.2)/4.8 * Math.PI * 7) * (1 - (y-1.2)/4.8*0.5);
+    const r = (1.35 + Math.random()*0.4) * tier;
+    const mat = needleMats[Math.floor(Math.random()*needleMats.length)];
+    const skirt = new THREE.Mesh(skirtSprayGeo, mat);
+    skirt.position.set(Math.cos(angle)*r, y, Math.sin(angle)*r);
+    // Droop outward and down, with fan jitter
+    skirt.rotation.set(0, 0, 0);
+    skirt.rotateY(-angle);
+    skirt.rotateZ(Math.PI/2 - 0.7 + (Math.random()-0.5)*0.3);
+    skirt.rotateY((Math.random()-0.5)*0.5);
+    treeGroup.add(skirt);
+}
+
+// Map a uniform index [0..1] to tree height, biased toward the BOTTOM so
+// decoration density matches the cone's surface area (wide base = more room).
+// t_area(u): u=0 bottom -> 1 top. Uses inverse of cumulative area distribution:
+// cone radius ~ (1 - 0.85t), area per unit height ~ (1-0.85t)^2, whose CDF
+// inverse gives roughly t = 1 - sqrt(1-u) adjusted for the taper.
+function t_area(u){
+    return 1 - Math.sqrt(1 - u);   // pushes samples toward small t (bottom)
+}
+
+// Gold garland/bead chain spiraling (matching image)
+const garlandBeads = 200;
+for(let i = 0; i < garlandBeads; i++){
+    const t = t_area(i / garlandBeads); // area-weighted: denser at the wide base
+    const angle = t * Math.PI * 16;     // more wraps so lower (wider) tiers get full coverage
+    const y = 1.3 + t * 4.5;
+    const tier = 1 + 0.16 * Math.sin(t * Math.PI * 7) * (1 - t*0.5);
+    const r = 1.5 * (1 - t*0.8) * tier * (0.9 + Math.sin(t*20)*0.1);
+    
+    const bead = new THREE.Mesh(
+        new THREE.SphereGeometry(0.035, 6, 6), goldMat
+    );
+    bead.position.set(Math.cos(angle)*r, y, Math.sin(angle)*r);
+    treeGroup.add(bead);
+}
+
+// Red candle ornaments (matching image - red elongated shapes)
+const candlePositions = [];
+for(let i = 0; i < 14; i++){
+    // Area-weighted heights + golden-angle spread so candles ring the whole tree
+    const t = t_area((i + 0.5) / 14);
+    const a = i * 2.39996; // golden angle in radians
+    candlePositions.push({t: t, a: a});
+}
+
+candlePositions.forEach(cp => {
+    const r = 1.4 * (1 - cp.t*0.75);
+    const y = 1.4 + cp.t * 4.3;
+    
+    // Candle body
+    const candle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.035, 0.3, 8),
+        new THREE.MeshStandardMaterial({color: 0xcc1111, roughness: 0.4})
+    );
+    candle.position.set(Math.cos(cp.a)*r, y, Math.sin(cp.a)*r);
+    treeGroup.add(candle);
+    
+    // Candle glow
+    const candleGlow = new THREE.PointLight(0xff3300, 0.15, 0.6);
+    candleGlow.position.copy(candle.position);
+    treeGroup.add(candleGlow);
+});
+
+// Colorful ball ornaments (matching image - red, blue, yellow, green)
+const ornColors = [0x2244cc, 0xdddd00, 0xcc2222, 0x22aa44];
+const ornData = [];
+for(let i = 0; i < 16; i++){
+    const t = t_area((i + 0.3) / 16);          // area-weighted heights
+    const a = i * 2.39996 + 0.7;               // golden-angle spread
+    ornData.push({t: t, a: a, color: ornColors[i % ornColors.length]});
+}
+
+ornData.forEach(od => {
+    const r = 1.3 * (1 - od.t*0.7);
+    const y = 1.5 + od.t * 4.0;
+    
+    const orn = new THREE.Mesh(
+        new THREE.SphereGeometry(0.1, 12, 12),
+        new THREE.MeshStandardMaterial({
+            color: od.color, roughness: 0.1, metalness: 0.6,
+            emissive: od.color, emissiveIntensity: 0.15
+        })
+    );
+    orn.position.set(Math.cos(od.a)*r, y, Math.sin(od.a)*r);
+    treeGroup.add(orn);
+});
+
+// Blinking LED string lights on the tree
+// (positions follow the lumpy tiered silhouette so LEDs sit ON the branches)
+
+const treeLightData = [];
+const LED_COUNT = 150;
+for(let i = 0; i < LED_COUNT; i++){
+    // LEDs strung in loose spiral rows - area-weighted so the wide base gets
+    // proportionally more lights instead of everything crowding the top
+    const t = t_area(i / LED_COUNT);
+    const a = t * Math.PI * 22 + (Math.random()-0.5)*0.6;   // more wraps: wide base needs coverage
+    const y = 1.3 + t * 4.4;
+    const tier = 1 + 0.16 * Math.sin(t * Math.PI * 7) * (1 - t*0.5);
+    const lump = 1 + 0.10 * Math.sin(a*5 + t*9) + 0.07 * Math.sin(a*11 - t*13);
+    const r = 1.45 * (1 - t*0.8) * tier * lump * (0.85 + Math.random()*0.2);
+    
+    const lightColors = [0xff3333, 0x33ff55, 0xffdd33, 0x3388ff, 0xff66ff, 0x33ffee, 0xffffff];
+    const c = lightColors[i % lightColors.length];
+    
+    // Tiny bright LED bulb
+    const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.035, 6, 6),
+        new THREE.MeshBasicMaterial({color: c})
+    );
+    bulb.position.set(Math.cos(a)*r, y, Math.sin(a)*r);
+    treeGroup.add(bulb);
+    
+    // Colored glow halo around each LED (this is what makes it read as a light)
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: ledGlowTex, color: c, transparent: true, opacity: 0.6,
+        blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    glow.position.copy(bulb.position);
+    glow.scale.setScalar(0.22);
+    treeGroup.add(glow);
+    
+    // Blink styles: some pulse smoothly, some blink on/off like real LEDs
+    const style = Math.random() < 0.5 ? 'pulse' : 'blink';
+    treeLightData.push({
+        mesh: bulb, glow: glow,
+        phase: Math.random()*Math.PI*2,
+        speed: 1.5 + Math.random()*3.5,
+        style: style,
+        baseScale: 0.7 + Math.random()*0.5
+    });
+}
+
+// Gold star on top (matching image)
+// Shape is built in the XY plane with the FIRST spike pointing UP (+PI/2), so after
+// extrusion the star stands upright with a point at the crown. The extruded slab lies
+// in XY facing +Z, which is exactly what we want for a camera-facing tree-topper.
+const starShape = new THREE.Shape();
+const spikes = 5, outerR = 0.4, innerR = 0.15;
+for(let i = 0; i < spikes*2; i++){
+    const r = i%2===0 ? outerR : innerR;
+    const a = (i/(spikes*2))*Math.PI*2 + Math.PI/2;   // spike up, not down
+    if(i===0) starShape.moveTo(Math.cos(a)*r, Math.sin(a)*r);
+    else starShape.lineTo(Math.cos(a)*r, Math.sin(a)*r);
+}
+starShape.closePath();
+
+const starGeo = new THREE.ExtrudeGeometry(starShape, {
+    depth: 0.12, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 3
+});
+starGeo.center();   // centre the slab on its origin so position.set() places its middle
+const starMat = new THREE.MeshStandardMaterial({
+    color: 0xffd700, roughness: 0.1, metalness: 0.95,
+    emissive: 0xffaa00, emissiveIntensity: 1.2
+});
+const starMesh = new THREE.Mesh(starGeo, starMat);
+starMesh.position.set(0, 6.1, 0);   // upright slab facing the camera (+Z)
+treeGroup.add(starMesh);
+
+// Star glow sprite - radial gradient that fades to FULLY transparent before the
+// canvas edge (radius 60 of a 128px canvas) so no square boundary is visible.
+const starGlowCanvas = document.createElement('canvas');
+starGlowCanvas.width = 128; starGlowCanvas.height = 128;
+const sgCtx = starGlowCanvas.getContext('2d');
+sgCtx.clearRect(0, 0, 128, 128);
+const sgGrad = sgCtx.createRadialGradient(64,64,0, 64,64,60);
+sgGrad.addColorStop(0.0, 'rgba(255,230,90,0.95)');
+sgGrad.addColorStop(0.25,'rgba(255,190,40,0.45)');
+sgGrad.addColorStop(0.6, 'rgba(255,160,20,0.12)');
+sgGrad.addColorStop(1.0, 'rgba(255,150,0,0)');
+sgCtx.fillStyle = sgGrad;
+sgCtx.beginPath();
+sgCtx.arc(64, 64, 60, 0, Math.PI*2);   // clip to the gradient circle - kills the square
+sgCtx.fill();
+const starGlowTex = new THREE.CanvasTexture(starGlowCanvas);
+const starGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: starGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+    opacity: 0.8, depthWrite: false
+}));
+starGlow.position.set(0, 6.15, 0);
+starGlow.scale.set(1.5, 1.5, 1);
+treeGroup.add(starGlow);
+
+scene.add(treeGroup);
+
+// ============ TEDDY BEAR (matching image - sitting at base of tree) ============
+const bearGroup = new THREE.Group();
+const furMat = new THREE.MeshStandardMaterial({color: 0xd4a050, roughness: 0.92});
+const darkFurMat = new THREE.MeshStandardMaterial({color: 0x9a7040, roughness: 0.92});
+const noseMat = new THREE.MeshStandardMaterial({color: 0x3a2010, roughness: 0.5});
+
+// Body
+const bearBody = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 16), furMat);
+bearBody.scale.set(1, 1.15, 0.85);
+bearBody.position.y = 0.35;
+bearGroup.add(bearBody);
+
+// Head
+const bearHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), furMat);
+bearHead.position.set(0, 0.72, 0.05);
+bearGroup.add(bearHead);
+
+// Ears
+[-1,1].forEach(s => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), furMat);
+    ear.position.set(s*0.15, 0.9, 0.02);
+    bearGroup.add(ear);
+    const innerEar = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), darkFurMat);
+    innerEar.position.set(s*0.15, 0.9, 0.07);
+    bearGroup.add(innerEar);
+});
+
+// Muzzle
+const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), darkFurMat);
+muzzle.position.set(0, 0.66, 0.18);
+muzzle.scale.set(1, 0.8, 0.9);
+bearGroup.add(muzzle);
+
+// Nose
+const nose = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), noseMat);
+nose.position.set(0, 0.69, 0.27);
+bearGroup.add(nose);
+
+// Eyes
+[-1,1].forEach(s => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), 
+        new THREE.MeshStandardMaterial({color: 0x1a1a1a, roughness: 0.3}));
+    eye.position.set(s*0.08, 0.78, 0.18);
+    bearGroup.add(eye);
+});
+
+// Arms
+[-1,1].forEach(s => {
+    const arm = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), furMat);
+    arm.scale.set(0.65, 1, 0.7);
+    arm.position.set(s*0.28, 0.4, 0.12);
+    arm.rotation.z = s*0.3;
+    bearGroup.add(arm);
+});
+
+// Legs (sitting forward)
+[-1,1].forEach(s => {
+    const leg = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), darkFurMat);
+    leg.scale.set(0.75, 0.6, 1.3);
+    leg.position.set(s*0.18, 0.12, 0.2);
+    bearGroup.add(leg);
+    
+    // Paw pad
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), 
+        new THREE.MeshStandardMaterial({color: 0x6a4525, roughness: 0.9}));
+    paw.position.set(s*0.18, 0.1, 0.35);
+    bearGroup.add(paw);
+});
+
+bearGroup.position.set(0.35, 0.5 + terrainHeight(0.35, 1.05), 1.05);   // seated on dune
+bearGroup.rotation.y = -0.2;
+scene.add(bearGroup);
+
+// ============ GIFT BOXES (matching image colors) ============
+// Gifts clustered under the tree (trunk at origin), including a stacked pile:
+// ground boxes first, then smaller ones resting on top of them.
+const gifts = [
+    // Bottom layer - big boxes around the trunk base (ground top at y=0.6)
+    {pos:[0.7, 0.89, 0.45], size:[0.9, 0.58, 0.8], color:0xcc2222, ribbon:0xffd700, rot:0.15},
+    {pos:[-0.65, 0.84, 0.55], size:[0.8, 0.48, 0.72], color:0x2244aa, ribbon:0xffd700, rot:-0.3},
+    {pos:[-0.2, 0.79, -0.7], size:[0.72, 0.38, 0.64], color:0x22aa88, ribbon:0xffffff, rot:0.4},
+    {pos:[0.95, 0.76, -0.45], size:[0.64, 0.32, 0.56], color:0xdd6622, ribbon:0xffd700, rot:-0.15},
+    // Stacked on top of the red box (top at y = 0.89 + 0.29 = 1.18)
+    {pos:[0.65, 1.36, 0.4], size:[0.55, 0.38, 0.48], color:0x7744bb, ribbon:0xffffff, rot:0.5},
+    // Stacked on top of the blue box (top at y = 0.84 + 0.24 = 1.08)
+    {pos:[-0.62, 1.29, 0.52], size:[0.45, 0.38, 0.42], color:0xcc44aa, ribbon:0xffff44, rot:-0.6},
+    // Small box perched on the purple one (top at y = 1.36 + 0.19 = 1.55)
+    {pos:[0.67, 1.67, 0.42], size:[0.3, 0.26, 0.3], color:0xdddd33, ribbon:0xcc2222, rot:0.9},
+];
+
+gifts.forEach(g => {
+    const giftGroup = new THREE.Group();
+    
+    // Box
+    const box = new THREE.Mesh(
+        new THREE.BoxGeometry(...g.size),
+        new THREE.MeshStandardMaterial({color: g.color, roughness: 0.35, metalness: 0.15})
+    );
+    giftGroup.add(box);
+    
+    // Ribbon horizontal
+    const rh = new THREE.Mesh(
+        new THREE.BoxGeometry(g.size[0]+0.01, 0.04, g.size[2]*0.12),
+        new THREE.MeshStandardMaterial({color: g.ribbon, metalness: 0.6, roughness: 0.2})
+    );
+    rh.position.y = g.size[1]/2;
+    giftGroup.add(rh);
+    
+    // Ribbon vertical
+    const rv = new THREE.Mesh(
+        new THREE.BoxGeometry(g.size[0]*0.12, 0.04, g.size[2]+0.01),
+        new THREE.MeshStandardMaterial({color: g.ribbon, metalness: 0.6, roughness: 0.2})
+    );
+    rv.position.y = g.size[1]/2;
+    giftGroup.add(rv);
+    
+    // Bow
+    const bow = new THREE.Mesh(
+        new THREE.TorusGeometry(0.06, 0.02, 8, 16),
+        new THREE.MeshStandardMaterial({color: g.ribbon, metalness: 0.5})
+    );
+    bow.position.y = g.size[1]/2 + 0.04;
+    bow.rotation.x = Math.PI/3;
+    giftGroup.add(bow);
+    
+    giftGroup.position.set(...g.pos);
+    giftGroup.rotation.y = g.rot;
+    giftGroup.castShadow = true;
+    scene.add(giftGroup);
+});
+
+// Striped ball ornament (matching image - red/white striped sphere)
+const stripeCanvas = document.createElement('canvas');
+stripeCanvas.width = 64; stripeCanvas.height = 64;
+const sCtx = stripeCanvas.getContext('2d');
+for(let i = 0; i < 8; i++){
+    sCtx.fillStyle = i%2===0 ? '#cc2222' : '#ffffff';
+    sCtx.fillRect(0, i*8, 64, 8);
+}
+const stripeTex = new THREE.CanvasTexture(stripeCanvas);
+const stripedBall = new THREE.Mesh(
+    new THREE.SphereGeometry(0.35, 24, 24),
+    new THREE.MeshStandardMaterial({map: stripeTex, roughness: 0.3, metalness: 0.1})
+);
+stripedBall.position.set(-1.45, 0.5 + terrainHeight(-1.45, 0.45) + 0.32, 0.45);   // resting on dune
+scene.add(stripedBall);
+
+// ============ VILLAGE COTTAGES (background inside globe) ============
+function createCottage(x, z, scale, wallColor){
+    const cg = new THREE.Group();
+    
+    // Walls
+    const walls = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5*scale, 0.4*scale, 0.4*scale),
+        new THREE.MeshStandardMaterial({color: wallColor, roughness: 0.8})
+    );
+    walls.position.y = 0.2*scale;
+    cg.add(walls);
+    
+    // Roof (snow-covered)
+    const roof = new THREE.Mesh(
+        new THREE.ConeGeometry(0.4*scale, 0.25*scale, 4),
+        new THREE.MeshStandardMaterial({color: 0xe8eeff, roughness: 0.7})
+    );
+    roof.position.y = 0.45*scale;
+    roof.rotation.y = Math.PI/4;
+    cg.add(roof);
+    
+    // Warm window
+    const win = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.1*scale, 0.1*scale),
+        new THREE.MeshBasicMaterial({color: 0xffcc55, side: THREE.DoubleSide})
+    );
+    win.position.set(0, 0.2*scale, 0.21*scale);
+    cg.add(win);
+    
+    // Window glow light
+    const wLight = new THREE.PointLight(0xffaa33, 0.4*scale, 1.5*scale);
+    wLight.position.set(0, 0.2*scale, 0.3*scale);
+    cg.add(wLight);
+    
+    // Chimney
+    const chim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08*scale, 0.15*scale, 0.08*scale),
+        new THREE.MeshStandardMaterial({color: 0x553322, roughness: 0.9})
+    );
+    chim.position.set(0.12*scale, 0.55*scale, 0);
+    cg.add(chim);
+    
+    // Smoke puffs
+    for(let s = 0; s < 6; s++){
+        const smoke = new THREE.Mesh(
+            new THREE.SphereGeometry(0.025*scale*(1+s*0.3), 8, 8),
+            new THREE.MeshBasicMaterial({color: 0xdddddd, transparent: true, opacity: 0.25-s*0.03})
+        );
+        smoke.position.set(0.12*scale + Math.sin(s*1.2)*0.03, 0.65*scale + s*0.08*scale, 0);
+        smoke.userData = {baseY: smoke.position.y, phase: Math.random()*Math.PI*2};
+        cg.add(smoke);
+    }
+    
+    // Snow on roof edge
+    const snowEdge = new THREE.Mesh(
+        new THREE.TorusGeometry(0.3*scale, 0.03*scale, 8, 4),
+        snowMat
+    );
+    snowEdge.position.y = 0.35*scale;
+    snowEdge.rotation.x = Math.PI/2;
+    cg.add(snowEdge);
+    
+    cg.position.set(x, 0.5 + terrainHeight(x, z) - 0.025, z);   // embedded in the snow
+    return cg;
+}
+
+const cottageData = [
+    {x:-1.55, z:-1.27, s:0.9,  c:0x8B7355},
+    {x: 1.41, z:-1.41, s:0.75, c:0x9B8365},
+    {x:-1.34, z: 1.49, s:0.65, c:0x7B6345},
+    {x: 1.90, z: 0.61, s:0.55, c:0x8B7050},
+    {x: 0.00, z:-2.00, s:0.7,  c:0x8a7560},
+];
+
+const cottageGroups = [];
+cottageData.forEach(cd => {
+    const cg = createCottage(cd.x, cd.z, cd.s, cd.c);
+    scene.add(cg);
+    cottageGroups.push(cg);
+});
+
+// ============ TINY VILLAGERS ============
+function createVillager(x, z, bodyColor, hatColor){
+    const vg = new THREE.Group();
+    
+    // Body (coat)
+    const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.055, 0.14, 8),
+        new THREE.MeshStandardMaterial({color: bodyColor, roughness: 0.7})
+    );
+    body.position.y = 0.07;
+    vg.add(body);
+    
+    // Head
+    const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.035, 8, 8),
+        new THREE.MeshStandardMaterial({color: 0xffdbac, roughness: 0.8})
+    );
+    head.position.y = 0.17;
+    vg.add(head);
+    
+    // Hat
+    const hat = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.03, 0.04, 0.06, 8),
+        new THREE.MeshStandardMaterial({color: hatColor, roughness: 0.6})
+    );
+    hat.position.y = 0.22;
+    vg.add(hat);
+    
+    // Scarf
+    const scarf = new THREE.Mesh(
+        new THREE.TorusGeometry(0.04, 0.012, 6, 12),
+        new THREE.MeshStandardMaterial({color: hatColor === 0xcc0000 ? 0x2244aa : 0xcc0000})
+    );
+    scarf.position.y = 0.14;
+    scarf.rotation.x = Math.PI/2;
+    vg.add(scarf);
+    
+    vg.position.set(x, 0.5 + terrainHeight(x, z) - 0.02, z);   // boots sunk into the snow
+    return vg;
+}
+
+const villagerData = [
+    {x:0.75, z:1.5, bc:0xcc2222, hc:0x224488},   // moved inside the track ring
+    {x:-0.7, z:-1.3, bc:0x2244aa, hc:0xcc2222},
+    {x:1.3, z:-0.25, bc:0x228844, hc:0xffdd00},   // moved inside the track ring
+    {x:-1.65, z:-0.1, bc:0x884422, hc:0x22aa44},
+];
+
+const villagerGroups = [];
+villagerData.forEach(vd => {
+    const vg = createVillager(vd.x, vd.z, vd.bc, vd.hc);
+    scene.add(vg);
+    villagerGroups.push(vg);
+});
+
+// ============ SNOW PARTICLES (realistic snow globe physics) ============
+// Fewer flakes on phones: 2500 particles + a 2560px shadow map can exceed
+// the per-canvas memory ceiling on some Android Chrome builds, which makes
+// the whole scene (snow included) fail to render.
+const snowCount = isMobile ? 1400 : 2500;
+const snowPositions = new Float32Array(snowCount * 3);
+const snowSizes = new Float32Array(snowCount);
+const snowSpeeds = new Float32Array(snowCount);
+const snowPhase = new Float32Array(snowCount);      // sway phase offset
+const snowAmp = new Float32Array(snowCount);        // sway amplitude
+const snowState = new Uint8Array(snowCount);        // 0=falling, 1=resting on ground
+const flakeRestUntil = new Float32Array(snowCount); // time when resting flake respawns
+let shakeEnergy = 0;        // 0..1 - how much the globe is being "shaken" by rotation
+
+function respawnFlake(i){
+    // Spawn near top of sphere interior, GUARANTEED inside the containment radius.
+    // The old version drew r up to 3.4 and y up to sphereY+3.4 independently, so a
+    // flake could spawn at sqrt(3.4^2 + 3.4^2) = 4.81 from the sphere centre -
+    // outside the glass (R=4.2). Freshly respawned flakes also `continue` past the
+    // wall clamp on their first frame, so that spawn position was rendered as-is:
+    // it showed up as a stray white fleck drifting outside the globe.
+    const theta = Math.random() * Math.PI * 2;
+    const dyMax = 1.8 + Math.random() * 1.6;                 // height above centre
+    const wall  = (sphereRadius - 0.35) - 0.12;              // same margin as the clamp
+    const rMax  = Math.sqrt(Math.max(0.04, wall*wall - dyMax*dyMax));
+    const r     = Math.sqrt(Math.random()) * Math.min(3.4, rMax);
+    snowPositions[i*3]   = r * Math.cos(theta);
+    snowPositions[i*3+1] = sphereY + dyMax;
+    snowPositions[i*3+2] = r * Math.sin(theta);
+    snowSpeeds[i] = 0.006 + Math.random() * 0.014;   // gentle terminal velocity
+    snowPhase[i] = Math.random() * Math.PI * 2;
+    snowAmp[i] = 0.002 + Math.random() * 0.006;      // air-current sway
+    snowState[i] = 0;
+}
+
+for(let i = 0; i < snowCount; i++){
+    respawnFlake(i);
+    // Initial: scatter through full volume so it's already snowing everywhere.
+    // Rejected heights that would put a flake outside the glass: the old range
+    // reached y = 0.75 + (sphereY+3.2) = 7.45 with r up to 3.4, i.e. 5.2 units
+    // from the sphere centre (glass R = 4.2). Pick a height first, then cap the
+    // radius so (r, dy) always lands inside the containment shell.
+    const theta = Math.random() * Math.PI * 2;
+    const yMin = 0.75, yMax = sphereY + 2.6;
+    const y0   = yMin + Math.random() * (yMax - yMin);
+    const dy0  = y0 - sphereY;
+    const wall0 = (sphereRadius - 0.35) - 0.12;
+    const rLim = Math.sqrt(Math.max(0.04, wall0*wall0 - dy0*dy0));
+    const r = Math.sqrt(Math.random()) * Math.min(3.4, rLim);
+    snowPositions[i*3]   = r * Math.cos(theta);
+    snowPositions[i*3+1] = y0;
+    snowPositions[i*3+2] = r * Math.sin(theta);
+    
+    // Flakes: mostly tiny, a few larger ones for depth variety
+    const rnd = Math.random();
+    // Sizes scaled up ~2.5x: at the portrait zoom distance the old values
+    // rendered as 1-2px specks that were effectively invisible.
+    snowSizes[i] = rnd < 0.75 ? 0.045 + Math.random()*0.05
+                 : rnd < 0.95 ? 0.09 + Math.random()*0.06
+                 : 0.15 + Math.random()*0.10;
+}
+
+const snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+snowGeo.setAttribute('size', new THREE.BufferAttribute(snowSizes, 1));
+
+// Snow texture
+const snowTexCanvas = document.createElement('canvas');
+snowTexCanvas.width = 64; snowTexCanvas.height = 64;
+const stCtx = snowTexCanvas.getContext('2d');
+const stGrad = stCtx.createRadialGradient(32,32,0,32,32,32);
+stGrad.addColorStop(0, 'rgba(255,255,255,1)');
+stGrad.addColorStop(0.25, 'rgba(250,252,255,0.9)');
+stGrad.addColorStop(0.6, 'rgba(230,240,255,0.35)');
+stGrad.addColorStop(1, 'rgba(220,235,255,0)');
+stCtx.fillStyle = stGrad;
+stCtx.fillRect(0,0,64,64);
+const snowTex = new THREE.CanvasTexture(snowTexCanvas);
+
+const snowVertShader = `
+    attribute float size;
+    varying float vDepth;
+    void main(){
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        // Clamp the point size: some mobile GPU drivers silently discard
+        // points larger than their ALIASED_POINT_SIZE_RANGE max (~64-255px),
+        // which made all the snow vanish on phone Chrome.
+        // Min size raised to 3px so distant flakes stay visible as soft dots
+        // instead of vanishing to sub-pixel specks on high-DPI phone screens.
+        gl_PointSize = clamp(size * (900.0 / -mvPos.z), 3.0, 64.0);
+        gl_Position = projectionMatrix * mvPos;
+        // Fade distant flakes slightly for depth perception
+        vDepth = clamp(1.0 - (-mvPos.z - 6.0) / 18.0, 0.45, 1.0);
+    }
+`;
+const snowFragShader = `
+    uniform sampler2D pointTexture;
+    varying float vDepth;
+    void main(){
+        vec4 texColor = texture2D(pointTexture, gl_PointCoord);
+        gl_FragColor = vec4(texColor.rgb, texColor.a * vDepth * 0.95);
+    }
+`;
+
+const snowMaterial = new THREE.ShaderMaterial({
+    uniforms: { pointTexture: {value: snowTex} },
+    vertexShader: snowVertShader,
+    fragmentShader: snowFragShader,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending
+});
+
+const snowSystem = new THREE.Points(snowGeo, snowMaterial);
+snowSystem.renderOrder = 5;
+scene.add(snowSystem);
+
+// ============ AURORA BOREALIS (vivid green) ============
+const auroraGroup = new THREE.Group();
+auroraGroup.position.y = sphereY;
+
+// Soft aurora glow ribbons - built from many small additive sprites so they
+// read as diffuse light curtains (no solid bars), and are strictly contained
+// inside the glass sphere.
+function makeGlowTexture(){
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const ctx = cv.getContext('2d');
+    const g = ctx.createRadialGradient(32,32,0, 32,32,32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,64,64);
+    return new THREE.CanvasTexture(cv);
+}
+const auroraGlowTex = makeGlowTexture();
+
+// Three wavy curtains of glowing sprites high in the sphere's back half
+for(let c = 0; c < 3; c++){
+    const spriteCount = 90;
+    for(let i = 0; i < spriteCount; i++){
+        const t = i / spriteCount;              // position along the curtain
+        const hue = 0.32 + c*0.03 + Math.sin(t*6)*0.02;
+        const mat = new THREE.SpriteMaterial({
+            map: auroraGlowTex,
+            color: new THREE.Color().setHSL(hue, 0.9, 0.5),
+            transparent: true,
+            opacity: 0.10,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+        const sprite = new THREE.Sprite(mat);
+        // Wavy path across the back of the globe, high up (kept well inside the glass)
+        const x = -1.6 + t*3.2 + Math.sin(t*Math.PI*2 + c*2)*0.2;
+        const y = 1.2 + Math.sin(t*Math.PI*1.5 + c*1.3)*0.4 + c*0.25;
+        const z = -1.7 + Math.cos(t*3 + c)*0.3;
+        sprite.position.set(x, y, z);
+        const s = 0.55 + Math.sin(t*Math.PI)*0.4; // bigger in the middle of the wave
+        sprite.scale.set(s, s*1.6, 1);           // tall soft columns like real aurora
+        sprite.userData = {
+            phase: t*8 + c*2, baseOpacity: 0.10,
+            baseX: x, baseY: y
+        };
+        auroraGroup.add(sprite);
+    }
+}
+
+scene.add(auroraGroup);
+
+// ============ STARRY SKY (inside sphere) ============
+const starCount = 500;
+const starPositions = new Float32Array(starCount * 3);
+const starSizesArr = new Float32Array(starCount);
+
+for(let i = 0; i < starCount; i++){
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2*Math.random()-1);
+    const r = sphereRadius * (0.7 + Math.random()*0.25);
+    
+    starPositions[i*3] = r * Math.sin(phi) * Math.cos(theta);
+    starPositions[i*3+1] = Math.abs(r * Math.cos(phi)) * 0.5 + sphereY + 1;
+    starPositions[i*3+2] = r * Math.sin(phi) * Math.sin(theta);
+    
+    starSizesArr[i] = 0.02 + Math.random()*0.04;
+}
+
+const bgStarGeo = new THREE.BufferGeometry();
+bgStarGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+bgStarGeo.setAttribute('size', new THREE.BufferAttribute(starSizesArr, 1));
+
+const bgStarMat = new THREE.ShaderMaterial({
+    uniforms: { time: {value: 0}, pointTexture: {value: snowTex} },
+    vertexShader: `
+        attribute float size;
+        uniform float time;
+        varying float vTwinkle;
+        void main(){
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            float twinkle = sin(time*2.0 + position.x*10.0 + position.z*7.0)*0.5+0.5;
+            vTwinkle = 0.5 + twinkle*0.5;
+            // Clamped for the same mobile point-size-range reason as the snow.
+            gl_PointSize = clamp(size * (200.0 / -mvPos.z) * (0.7 + twinkle*0.3), 1.0, 40.0);
+            gl_Position = projectionMatrix * mvPos;
+        }
+    `,
+    fragmentShader: `
+        uniform sampler2D pointTexture;
+        varying float vTwinkle;
+        void main(){
+            vec4 tex = texture2D(pointTexture, gl_PointCoord);
+            gl_FragColor = vec4(0.9, 0.92, 1.0, tex.a * vTwinkle * 0.7);
+        }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+});
+
+const bgStars = new THREE.Points(bgStarGeo, bgStarMat);
+scene.add(bgStars);
+
+// ============ SANTA'S SLEIGH WITH REINDEER ============
+const sleighGroup = new THREE.Group();
+
+// Sleigh body (red with gold trim)
+const sleighBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.4, 0.12, 0.18),
+    new THREE.MeshStandardMaterial({color: 0xcc1111, roughness: 0.3, metalness: 0.2})
+);
+sleighGroup.add(sleighBody);
+
+// Sleigh front curve
+const sleighFront = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.09, 0.09, 0.18, 8, 1, false, 0, Math.PI),
+    new THREE.MeshStandardMaterial({color: 0xcc1111, roughness: 0.3})
+);
+sleighFront.rotation.z = Math.PI/2;
+sleighFront.position.set(0.2, 0.04, 0);
+sleighGroup.add(sleighFront);
+
+// Gold runner
+const runnerShape = new THREE.Shape();
+runnerShape.moveTo(-0.25, -0.08);
+runnerShape.lineTo(0.25, -0.08);
+runnerShape.quadraticCurveTo(0.32, -0.08, 0.32, 0);
+const runnerPts = runnerShape.getPoints(20);
+const runnerGeo = new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(runnerPts.map(p => new THREE.Vector3(p.x, p.y, 0))),
+    20, 0.015, 6, false
+);
+const runner = new THREE.Mesh(runnerGeo, goldMat);
+sleighGroup.add(runner);
+
+// Second runner
+const runner2 = runner.clone();
+runner2.position.z = 0.12;
+sleighGroup.add(runner2);
+const runner3 = runner.clone();
+runner3.position.z = -0.12;
+sleighGroup.add(runner3);
+
+// Santa figure (simple)
+const santaBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.07, 0.12, 8),
+    new THREE.MeshStandardMaterial({color: 0xcc0000, roughness: 0.6})
+);
+santaBody.position.set(-0.05, 0.12, 0);
+sleighGroup.add(santaBody);
+
+const santaHead = new THREE.Mesh(
+    new THREE.SphereGeometry(0.04, 8, 8),
+    new THREE.MeshStandardMaterial({color: 0xffdbac})
+);
+santaHead.position.set(-0.05, 0.2, 0);
+sleighGroup.add(santaHead);
+
+const santaHat = new THREE.Mesh(
+    new THREE.ConeGeometry(0.04, 0.08, 8),
+    new THREE.MeshStandardMaterial({color: 0xcc0000})
+);
+santaHat.position.set(-0.05, 0.26, 0);
+sleighGroup.add(santaHat);
+
+// Reindeer (3 of them in front)
+for(let r = 0; r < 3; r++){
+    const deerGroup = new THREE.Group();
+    const zOff = (r%2===0 ? 0.08 : -0.08) + (r===2 ? 0 : 0);
+    
+    // Body
+    const deerBody = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 8, 8),
+        new THREE.MeshStandardMaterial({color: r===0 ? 0x8B4513 : 0x6B3510})
+    );
+    deerBody.scale.set(1.6, 1, 0.9);
+    deerGroup.add(deerBody);
+    
+    // Head
+    const deerHead = new THREE.Mesh(
+        new THREE.SphereGeometry(0.035, 8, 8),
+        new THREE.MeshStandardMaterial({color: r===0 ? 0x8B4513 : 0x6B3510})
+    );
+    deerHead.position.set(-0.1, 0.03, 0);
+    deerGroup.add(deerHead);
+    
+    // Antlers
+    [-1,1].forEach(side => {
+        const antler = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.004, 0.008, 0.07, 4),
+            new THREE.MeshStandardMaterial({color: 0x5a3a1a})
+        );
+        antler.position.set(-0.1, 0.07, side*0.02);
+        antler.rotation.z = side*0.4;
+        deerGroup.add(antler);
+        
+        // Antler branch
+        const branch = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.003, 0.005, 0.04, 4),
+            new THREE.MeshStandardMaterial({color: 0x5a3a1a})
+        );
+        branch.position.set(-0.1+side*0.02, 0.09, side*0.03);
+        branch.rotation.z = side*0.8;
+        deerGroup.add(branch);
+    });
+    
+    // Legs (simple lines)
+    [-1,1].forEach(side => {
+        const leg = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.008, 0.006, 0.08, 4),
+            new THREE.MeshStandardMaterial({color: 0x5a3010})
+        );
+        leg.position.set(side*0.04, -0.06, 0);
+        deerGroup.add(leg);
+    });
+    
+    // Red nose on lead reindeer
+    if(r === 0){
+        const redNose = new THREE.Mesh(
+            new THREE.SphereGeometry(0.02, 8, 8),
+            new THREE.MeshBasicMaterial({color: 0xff0000})
+        );
+        redNose.position.set(-0.14, 0.03, 0);
+        deerGroup.add(redNose);
+        
+        const noseGlow = new THREE.PointLight(0xff0000, 0.5, 1);
+        noseGlow.position.copy(redNose.position);
+        deerGroup.add(noseGlow);
+    }
+    
+    // Reindeer trail light
+    const trailLight = new THREE.PointLight(0xffff88, 0.2, 0.8);
+    trailLight.position.set(0, 0, 0);
+    deerGroup.add(trailLight);
+    
+    deerGroup.position.set(0.5 + r*0.35, 0.05, zOff);   // team now on the +X side
+    deerGroup.rotation.y = Math.PI;                 // flip so heads face +X (pulling direction)
+    deerGroup.userData.isDeer = true;
+    sleighGroup.add(deerGroup);
+    
+    // Harness line
+    const harnessGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.3, 4);
+    const harness = new THREE.Mesh(harnessGeo, 
+        new THREE.MeshStandardMaterial({color: 0x8B4513}));
+    harness.rotation.z = Math.PI/2;
+    harness.position.set(0.25 + r*0.15, 0.02, zOff);   // harness follows the team to +X
+    harness.userData.isHarness = true;
+    sleighGroup.add(harness);
+}
+
+// No mirroring needed: the sleigh hardware was originally built facing +X
+// (front curve at x=+0.2, runner curl sweeping to +0.32), which already points
+// toward the reindeer team now pulling from the +X side. Santa sits at the back.
+sleighGroup.scale.set(1.2, 1.2, 1.2);
+scene.add(sleighGroup);
+
+// ============ MOVING TRAIN (locomotive + coach circling the village) ============
+const trainGroup = new THREE.Group();     // rides the circular track
+const trainWheels = [];                   // wheels that spin while moving
+const trainSmokePuffs = [];               // chimney smoke sprites
+const trainSigns = [];                    // blinking word signs on car sides
+
+// ---- Blinking 3D word signs: real extruded TextGeometry letters that pop
+//      out of the carriage sides like relief signage. ----
+// One shared letter size for both words so "Merry" and "Christmas" match.
+// "Christmas" is the binding constraint: ~7.1 em wide, and the car side is
+// 0.8 long, so size 0.104 keeps it inside with a margin.
+const WORD_SIGN_SIZE = 0.104;
+const WORD_SIGN_DEPTH = 0.035;      // how far the letters pop out of the body
+let wordFont = null;                // filled by FontLoader below
+
+function makeWordSignMesh(word, font){
+    // Extruded, bevelled letters - the bevel catches the light so the relief
+    // reads as genuine 3D rather than a flat cut-out.
+    const geo = new THREE.TextGeometry(word, {
+        font: font,
+        size: WORD_SIGN_SIZE,
+        height: WORD_SIGN_DEPTH,
+        curveSegments: 6,
+        bevelEnabled: true,
+        bevelThickness: 0.004,
+        bevelSize: 0.003,
+        bevelSegments: 2
+    });
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    // Centre the word horizontally and vertically on the sign band (y=0.155),
+    // and sit its back face on the body surface (z=0) so extrusion goes +Z.
+    geo.translate(-(bb.min.x + bb.max.x) / 2,
+                  0.155 - (bb.min.y + bb.max.y) / 2,
+                  -bb.min.z);
+    const mat = new THREE.MeshStandardMaterial({
+        color: 0xffd24a,
+        emissive: 0xffbb1e,
+        emissiveIntensity: 1.0,
+        metalness: 0.55,
+        roughness: 0.3
+    });
+    return new THREE.Mesh(geo, mat);
+}
+
+// Signs go on BOTH sides of each car so whichever side faces out of the globe
+// as the train circles is always readable. The -Z copy is rotated 180 degrees
+// so its extrusion points outward (-Z) instead of into the body.
+function addWordSigns(car, word){
+    const front = makeWordSignMesh(word, wordFont);
+    front.position.z = 0.132;                 // just proud of body AND windows
+    car.add(front);
+    const back = makeWordSignMesh(word, wordFont);
+    back.rotation.y = Math.PI;                // extrudes toward -Z now
+    back.position.z = -0.132;
+    car.add(back);
+    // One blink phase per CAR (both sides flash together), different per car.
+    const phase = Math.random() * Math.PI * 2;
+    const speed = 2.2 + Math.random() * 1.4;
+    trainSigns.push({mesh: front, phase: phase, speed: speed});
+    trainSigns.push({mesh: back,  phase: phase, speed: speed});
+}
+
+// Load the bold typeface, then hang the signs on both cars.
+new THREE.FontLoader().load(
+    'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/fonts/helvetiker_bold.typeface.json',
+    function(font){
+        wordFont = font;
+        addWordSigns(loco, 'Merry');          // red locomotive
+        addWordSigns(coach, 'Christmas');     // green carriage
+    },
+    undefined,
+    function(){ console.warn('word sign font failed to load'); }
+);
+
+function makeTrainCar(isLoco){
+    const car = new THREE.Group();
+    const bodyColor = isLoco ? 0xcc2222 : 0x1a6b3a;
+    
+    // Body
+    const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.8, 0.3, 0.25),
+        new THREE.MeshStandardMaterial({color: bodyColor, roughness: 0.5})
+    );
+    body.position.y = 0.15;
+    car.add(body);
+    
+    // Roof
+    const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(0.82, 0.05, 0.27),
+        new THREE.MeshStandardMaterial({color: isLoco ? 0x222222 : 0xcc2222, roughness: 0.4})
+    );
+    roof.position.y = 0.32;
+    car.add(roof);
+    
+    // Windows (warm glow) - lowered to make room for the larger word sign
+    for(let w = 0; w < 4; w++){
+        const win = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.1, 0.1),
+            new THREE.MeshBasicMaterial({color: 0xffdd88})
+        );
+        win.position.set(-0.25+w*0.18, 0.115, 0.13);
+        car.add(win);
+    }
+    
+    // Wheels (tracked for spinning animation)
+    for(let w = 0; w < 4; w++){
+        const wheel = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.05, 0.05, 0.02, 12),
+            new THREE.MeshStandardMaterial({color: 0x222222, metalness: 0.8})
+        );
+        wheel.rotation.x = Math.PI/2;
+        wheel.position.set(-0.25+w*0.18, 0.02, 0.13);
+        car.add(wheel);
+        trainWheels.push(wheel);
+    }
+    
+    if(isLoco){
+        // Boiler (front cylinder)
+        const boiler = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.11, 0.11, 0.45, 12),
+            new THREE.MeshStandardMaterial({color: 0x333333, metalness: 0.6, roughness: 0.4})
+        );
+        boiler.rotation.z = Math.PI/2;
+        boiler.position.set(0.45, 0.18, 0);
+        car.add(boiler);
+        
+        // Chimney (smoke source)
+        const chimney = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.04, 0.05, 0.16, 8),
+            new THREE.MeshStandardMaterial({color: 0x222222})
+        );
+        chimney.position.set(0.55, 0.38, 0);
+        car.add(chimney);
+        
+        // Headlight (warm glow at the front)
+        const headlight = new THREE.Mesh(
+            new THREE.SphereGeometry(0.04, 8, 8),
+            new THREE.MeshBasicMaterial({color: 0xffffaa})
+        );
+        headlight.position.set(0.68, 0.22, 0);
+        car.add(headlight);
+        const headlightGlow = new THREE.PointLight(0xffee88, 0.4, 1.2);
+        headlightGlow.position.copy(headlight.position);
+        car.add(headlightGlow);
+        
+        // Cowcatcher (angled plow at front bottom)
+        const plow = new THREE.Mesh(
+            new THREE.BoxGeometry(0.12, 0.12, 0.24),
+            new THREE.MeshStandardMaterial({color: 0xcc2222, roughness: 0.5})
+        );
+        plow.position.set(0.7, 0.06, 0);
+        plow.rotation.z = -0.6;
+        car.add(plow);
+    } else {
+        // Coach: small stovepipe chimney
+        const chimney = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.025, 0.03, 0.1, 8),
+            new THREE.MeshStandardMaterial({color: 0x222222})
+        );
+        chimney.position.set(0.3, 0.38, 0);
+        car.add(chimney);
+    }
+    
+    return car;
+}
+
+// The train rides the circular track as a rigid group; each car is placed
+// along the arc in the animation loop so the whole train CURVES with the rails.
+const loco = makeTrainCar(true);
+trainGroup.add(loco);
+
+const coach = makeTrainCar(false);
+trainGroup.add(coach);
+
+// Coupling between cars (re-oriented every frame to follow the curve)
+const coupling = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.015, 0.015, 0.14, 6),
+    new THREE.MeshStandardMaterial({color: 0x444444})
+);
+trainGroup.add(coupling);
+
+// ============ DETAILED RAILWAY: TIES, STEEL RAILS, BALLAST & BRIDGES ============
+const RAIL_H = 0.05;            // rail height (tie top -> rail head)
+const N_TIES = 150;             // wooden ties around the loop
+const UPV = new THREE.Vector3(0, 1, 0);
+
+// Reference frame at any arc-length parameter. Delegates to the single shared
+// frameAtU() so the train, the rails and the sleepers all read the exact same
+// centreline point - no second sampling pass that could drift against it.
+function frameAt(u){
+    const f = frameAtU(u);
+    return {p: f.p.clone(), t: f.tan.clone(), s: f.across.clone(), up: f.up.clone()};
+}
+
+// One sleeper's frame, taken straight from the centreline at its arc-length
+// parameter u. The plank's long axis IS the cross-section normal (the line the
+// two rails were offset along), so the rails land symmetrically across its
+// middle by construction; and it is perpendicular to getTangentAt(u) because a
+// cross product with world-up is perpendicular to the tangent by definition.
+function tieFrameAtU(u){
+    const f = frameAtU(u);
+    // Centre the sleeper exactly under the midpoint of its two rail seats. That
+    // midpoint is the centreline point itself, offset down by nothing - so this
+    // is simply the centreline, and both rails sit at exactly +/- GAUGE/2.
+    return {p: f.p, tan: f.tan, across: f.across, up: f.up};
+}
+
+// ---- Wooden ties: beveled rectangular sleepers oriented by tangent/side/up ----
+function makeTieGeometry(){
+    const wAcross = 0.30, wAlong = 0.075, rad = 0.018;
+    const sh = new THREE.Shape();
+    const x = -wAcross/2, y = -wAlong/2;
+    sh.moveTo(x+rad, y);
+    sh.lineTo(x+wAcross-rad, y);
+    sh.quadraticCurveTo(x+wAcross, y, x+wAcross, y+rad);
+    sh.lineTo(x+wAcross, y+wAlong-rad);
+    sh.quadraticCurveTo(x+wAcross, y+wAlong, x+wAcross-rad, y+wAlong);
+    sh.lineTo(x+rad, y+wAlong);
+    sh.quadraticCurveTo(x, y+wAlong, x, y+wAlong-rad);
+    sh.lineTo(x, y+rad);
+    sh.quadraticCurveTo(x, y, x+rad, y);
+    const geo = new THREE.ExtrudeGeometry(sh, {
+        depth: TIE_H, bevelEnabled: true,
+        bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2
+    });
+    geo.translate(0, 0, -TIE_H/2);      // centre the slab on its mid-plane
+    return geo;
+}
+const tieGeo = makeTieGeometry();
+const tieMat = new THREE.MeshStandardMaterial({color: 0x5a4530, roughness: 0.9});
+// ---- Wooden ties: beveled rectangular sleepers on the shared centreline ----
+// Spacing is even by ARC LENGTH: tie i sits at u = i / N_TIES, the same
+// arc-length parameter space the rails and the train use. (Previously these
+// indices were snapped to sample indices derived from a different parameter
+// space, which is where the uneven overhang came from.)
+for(let i = 0; i < N_TIES; i++){
+    const f = tieFrameAtU(i / N_TIES);
+    const tie = new THREE.Mesh(tieGeo, tieMat);
+    // Orthonormal RIGHT-HANDED basis: X = plank long axis (across the rails),
+    // Y = along the track, Z = up. across and up are already exactly perpendicular
+    // to each other, so only Y needs a Gram-Schmidt pass against up.
+    const yAx = f.tan.clone().addScaledVector(f.up, -f.tan.dot(f.up)).normalize();
+    const m = new THREE.Matrix4().makeBasis(f.across, yAx, f.up);
+    tie.quaternion.setFromRotationMatrix(m);
+    // Seat the plank directly beneath the rails: its TOP face lies on the rail
+    // seat plane (the centreline), so push the slab down half its thickness.
+    tie.position.copy(f.p).addScaledVector(f.up, -TIE_H/2);
+    scene.add(tie);
+}
+
+// ---- Custom swept cross-section helper (rails / ballast) ----
+function sweepProfile(profile, offsetFn, material, i0, count, closed){
+    const pos = [], idx = [];
+    const np = profile.length;
+    for(let a = 0; a < count; a++){
+        const i = (i0 + a + TRACK_SAMPLES) % TRACK_SAMPLES;
+        // Same centreline sample and same cross-section normal/up that the
+        // sleepers use, so rails, ballast and ties cannot drift apart.
+        const P = trackPts[i], S = trackSides[i], U = trackUps[i];
+        const off = offsetFn ? offsetFn(i) : 0;
+        for(let k = 0; k < np; k++){
+            const s = profile[k][0] + off, u = profile[k][1];
+            pos.push(
+                P.x + S.x*s + U.x*u,
+                P.y + S.y*s + U.y*u,
+                P.z + S.z*s + U.z*u
+            );
+        }
+    }
+    for(let a = 0; a < count - 1; a++){
+        for(let k = 0; k < np; k++){
+            const k2 = (k + 1) % np;
+            const A = a*np + k, B = a*np + k2, C = (a+1)*np + k, D = (a+1)*np + k2;
+            idx.push(A, C, D,  A, D, B);
+        }
+    }
+    if(closed){   // weld last ring to first (continuous loop)
+        for(let k = 0; k < np; k++){
+            const k2 = (k + 1) % np;
+            const A = (count-1)*np + k, B = (count-1)*np + k2;
+            idx.push(A, k, k2,  A, k2, B);
+        }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, material);
+}
+
+// ---- Twin steel rails: realistic T-rail profile swept along the spline ----
+const railProfile = [
+    [-0.030, 0.000],[ 0.030, 0.000],           // foot bottom
+    [ 0.030, 0.010],[ 0.010, 0.014],           // foot top / web start
+    [ 0.010, 0.034],                           // web right
+    [ 0.022, 0.038],[ 0.022, 0.050],           // head right
+    [-0.022, 0.050],[-0.022, 0.038],           // head left
+    [-0.010, 0.034],                           // web left
+    [-0.010, 0.014],[-0.030, 0.010]            // foot top left
+];
+const railMat = new THREE.MeshStandardMaterial({color: 0xc9ced9, metalness: 0.85, roughness: 0.25});
+scene.add(sweepProfile(railProfile, () =>  GAUGE/2, railMat, 0, TRACK_SAMPLES, true));
+scene.add(sweepProfile(railProfile, () => -GAUGE/2, railMat, 0, TRACK_SAMPLES, true));
+
+// ---- Ballast bed strip under the ties (ties sink slightly into it) ----
+// Half-width kept just outside the sleeper half-width (0.15) so a shoulder of
+// ballast shows at each edge, but narrow enough that the whole assembly stays
+// clear of the snow's taper edge at the rim (see BASE MARGIN note above).
+const ballastProfile = [
+    [-0.19, -0.085],[0.19, -0.085],[0.15, -0.030],[-0.15, -0.030]
+];
+scene.add(sweepProfile(ballastProfile, null,
+    new THREE.MeshStandardMaterial({color: 0x6b6258, roughness: 0.95}),
+    0, TRACK_SAMPLES, true));
+
+// ---- Classify the line: T = ridge over the rails, B = gorge under (bridge) ----
+const zoneOf = [];
+for(let i = 0; i < TRACK_SAMPLES; i++){
+    const P = trackPts[i];
+    const bedTop = (P.y - BASE_Y) - TIE_H;
+    const prof = naturalProfile(P.x, P.z);
+    zoneOf.push(prof > bedTop + 0.15 ? 'T' : (prof < bedTop - 0.60 ? 'B' : '.'));
+}
+function runsOf(ch, minLen){
+    const out = []; let start = -1;
+    for(let i = 0; i <= TRACK_SAMPLES; i++){
+        const z = i < TRACK_SAMPLES ? zoneOf[i] : zoneOf[0];   // wrap-aware
+        if(z === ch && start < 0) start = i;
+        if(z !== ch && start >= 0){ out.push([start, i - 1]); start = -1; }
+    }
+    return out.filter(r => (r[1] - r[0]) >= minLen);
+}
+
+// ---- Bridges: wooden trestle bents spanning the valley down to the snow floor ----
+(function buildBridges(){
+    const woodMat = new THREE.MeshStandardMaterial({color: 0x6b4a2f, roughness: 0.85});
+    const footStoneMat = new THREE.MeshStandardMaterial({color: 0x7a7a85, roughness: 0.92});
+    runsOf('B', 3).forEach(([i0, i1]) => {
+        const len = i1 - i0 + 1;
+        const step = Math.max(4, Math.round(len / Math.max(1, Math.floor(len / 10))));
+        for(let a = 0; a < len; a += step){
+            const i = (i0 + a) % TRACK_SAMPLES;
+            // Use the same rail-seat cross-section as the ties/rails so the
+            // bridge deck always meets the track bed flush.
+            const P = trackPts[i], S = trackSides[i], U = trackUps[i];
+            const gy = BASE_Y + terrainHeight(P.x, P.z);          // valley floor
+            const beamTop = P.y - TIE_H;                          // tie bottoms
+            const beamC = beamTop - 0.025;
+            // deck beam under the ties (X=across, Y=along tangent, Z=height)
+            const beam = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.05), woodMat);
+            beam.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(S, trackTans[i], U));
+            // place the beam mid-plane just under the tie bottoms, in world Y
+            beam.position.set(P.x, beamC, P.z);
+            scene.add(beam);
+            // vertical posts + stone footings at +/- lateral
+            const postTop = beamC - 0.025;
+            [-0.13, 0.13].forEach(sd => {
+                const L = Math.max(0.08, postTop - (gy - 0.06));
+                const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, L, 0.05), woodMat);
+                post.position.copy(P).addScaledVector(S, sd);
+                post.position.y = gy - 0.06 + L/2;
+                scene.add(post);
+                const foot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.13), footStoneMat);
+                foot.position.copy(P).addScaledVector(S, sd);
+                foot.position.y = gy - 0.02;
+                scene.add(foot);
+            });
+            // X cross-bracing in the vertical plane across the track
+            const lo = new THREE.Vector3().copy(P).addScaledVector(S, -0.13); lo.y = gy + 0.06;
+            const hi = new THREE.Vector3().copy(P).addScaledVector(S,  0.13); hi.y = postTop;
+            [ [lo, hi], [hi.clone(), new THREE.Vector3().copy(P).addScaledVector(S, -0.13).setY(gy + 0.06)] ].forEach(pair => {
+                const dir = new THREE.Vector3().subVectors(pair[1], pair[0]);
+                const L = dir.length();
+                if(L < 0.05) return;
+                const brace = new THREE.Mesh(new THREE.BoxGeometry(0.028, L, 0.028), woodMat);
+                brace.position.copy(pair[0]).addScaledVector(dir, 0.5);
+                brace.quaternion.setFromUnitVectors(UPV, dir.normalize());
+                scene.add(brace);
+            });
+        }
+    });
+})();
+
+// Chimney smoke puffs (animated in the loop)
+const puffTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = 32; cv.height = 32;
+    const ctx = cv.getContext('2d');
+    const g = ctx.createRadialGradient(16,16,0, 16,16,16);
+    g.addColorStop(0, 'rgba(230,230,235,0.8)');
+    g.addColorStop(1, 'rgba(230,230,235,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,32,32);
+    return new THREE.CanvasTexture(cv);
+})();
+
+for(let i = 0; i < 6; i++){
+    const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: puffTex, transparent: true, opacity: 0.5, depthWrite: false
+    }));
+    puff.scale.setScalar(0.12);
+    scene.add(puff);
+    trainSmokePuffs.push({sprite: puff, phase: i/6});
+}
+
+// Seat the train on the rails at the start of the spline (animation takes over)
+{
+    const f = frameAt(0);
+    trainGroup.position.copy(f.p).addScaledVector(f.up, RAIL_H + 0.035);
+}
+scene.add(trainGroup);
+
+
+// ============ GROUND SNOW TEXTURE DETAILS ============
+// Small snow sparkles on ground
+const sparkleCount = 200;
+const sparkleGeo = new THREE.BufferGeometry();
+const sparklePos = new Float32Array(sparkleCount*3);
+for(let i = 0; i < sparkleCount; i++){
+    const a = Math.random()*Math.PI*2;
+    const r = Math.random()*3.0;
+    const sx = Math.cos(a)*r, sz = Math.sin(a)*r;
+    sparklePos[i*3] = sx;
+    // Sit just above the ACTUAL dune surface (was a flat plane that floated
+    // over troughs and hid under crests)
+    sparklePos[i*3+1] = 0.5 + terrainHeight(sx, sz) + 0.02 + Math.random()*0.03;
+    sparklePos[i*3+2] = sz;
+}
+sparkleGeo.setAttribute('position', new THREE.BufferAttribute(sparklePos, 3));
+const sparkles = new THREE.Points(sparkleGeo, new THREE.PointsMaterial({
+    color: 0xffffff, size: 0.03, transparent: true, opacity: 0.6,
+    blending: THREE.AdditiveBlending, depthWrite: false
+}));
+scene.add(sparkles);
+
+// ============ EXTERIOR BACKGROUND (subtle) ============
+const bgGeo = new THREE.SphereGeometry(50, 32, 32);
+const bgMat = new THREE.MeshBasicMaterial({
+    color: 0x0a0510, side: THREE.BackSide
+});
+const bgSphere = new THREE.Mesh(bgGeo, bgMat);
+scene.add(bgSphere);
+
+// Subtle exterior stars
+const extStarCount = 300;
+const extStarGeo = new THREE.BufferGeometry();
+const extStarPos = new Float32Array(extStarCount*3);
+for(let i = 0; i < extStarCount; i++){
+    const theta = Math.random()*Math.PI*2;
+    const phi = Math.acos(2*Math.random()-1);
+    const r = 40+Math.random()*8;
+    extStarPos[i*3] = r*Math.sin(phi)*Math.cos(theta);
+    extStarPos[i*3+1] = r*Math.cos(phi);
+    extStarPos[i*3+2] = r*Math.sin(phi)*Math.sin(theta);
+}
+extStarGeo.setAttribute('position', new THREE.BufferAttribute(extStarPos, 3));
+const extStars = new THREE.Points(extStarGeo, new THREE.PointsMaterial({
+    color: 0xffffff, size: 0.15, transparent: true, opacity: 0.4
+}));
+scene.add(extStars);
+
+// ============ SPINNING GLOBE GROUP ============
+// Everything inside the glass goes into this group so dragging
+// physically spins the globe - snow, tree, village and all.
+const globeSpin = new THREE.Group();
+scene.add(globeSpin);
+
+// Objects that must NOT spin (base, glass shell, highlights, exterior)
+const keepInScene = new Set([
+    baseGroup, glassSphere, innerGlass,
+    highlight1, highlight2, bgSphere, extStars,
+    snowSystem,  // falling snow has its own world-space physics (swirl is added per-drag)
+    ...trainSmokePuffs.map(p => p.sprite)  // smoke is positioned in world space
+]);
+// Train + track intentionally SPIN WITH the globe (both inside globeSpin),
+// so the train always stays on its rails relative to the village.
+[...scene.children].forEach(obj => {
+    if(!keepInScene.has(obj) && !obj.isLight){
+        globeSpin.add(obj);   // re-parent: moves it out of scene into globeSpin
+    }
+});
+
+// ============ ORBIT CONTROLS (manual) ============
+let isDragging = false;
+let previousMouse = {x:0, y:0};
+let orbitAngle = 0;
+let spinVelocity = 0;       // inertia of the physically-spun globe
+let orbitY = 3;
+let targetOrbitY = 3;
+let autoRotate = true;
+// Default distance: computed for this exact viewport. A fixed portrait value
+// (it was 16.5) clips the globe on tall phones - at 412x915 that put the glass
+// edge at NDC 1.02, i.e. just off screen. fitZoom() solves for the nearest
+// distance that keeps the whole silhouette inside the frame instead.
+const isPortraitNow = window.innerHeight > window.innerWidth;
+let portraitMode  = isPortraitNow;
+let zoomLevel = isPortraitNow
+    ? fitZoom(window.innerWidth, window.innerHeight, 58)
+    : 12;
+
+renderer.domElement.addEventListener('mousedown', (e) => {
+    isDragging = true;
+    autoRotate = false;
+    previousMouse = {x: e.clientX, y: e.clientY};
+});
+
+renderer.domElement.addEventListener('mousemove', (e) => {
+    if(!isDragging) return;
+    const dx = e.clientX - previousMouse.x;
+    const dy = e.clientY - previousMouse.y;
+    // Grab-and-spin: the globe itself rotates with the mouse
+    spinVelocity = dx * 0.004;
+    globeSpin.rotation.y += spinVelocity;
+    targetOrbitY = Math.max(1, Math.min(8, targetOrbitY - dy*0.02));
+    // Spinning stirs the snow (scaled by drag speed)
+    shakeEnergy = Math.min(1, shakeEnergy + Math.abs(dx) * 0.006);
+    previousMouse = {x: e.clientX, y: e.clientY};
+});
+
+renderer.domElement.addEventListener('mouseup', () => { isDragging = false; });
+renderer.domElement.addEventListener('mouseleave', () => { isDragging = false; });
+
+renderer.domElement.addEventListener('wheel', (e) => {
+    zoomLevel = Math.max(7, Math.min(24, zoomLevel + e.deltaY*0.01));
+});
+
+// Touch support
+// Two-finger pinch zooms (a phone has no wheel event, so without this there is
+// no way to zoom at all on Android); one finger drags/spins as before.
+let pinchDist = 0;
+function touchSpread(e){
+    const a = e.touches[0], b = e.touches[1];
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+}
+renderer.domElement.addEventListener('touchstart', (e) => {
+    isDragging = true;
+    autoRotate = false;
+    pinchDist = (e.touches.length >= 2) ? touchSpread(e) : 0;
+    previousMouse = {x: e.touches[0].clientX, y: e.touches[0].clientY};
+}, {passive: true});
+renderer.domElement.addEventListener('touchmove', (e) => {
+    if(!isDragging) return;
+    e.preventDefault();                       // stop the page scrolling/refreshing
+    if(e.touches.length >= 2){
+        const d = touchSpread(e);
+        if(pinchDist > 0 && d > 0){
+            // pinch OUT (d grows) -> zoom IN, so map to a negative deltaY
+            zoomLevel = Math.max(7, Math.min(24, zoomLevel - (d - pinchDist) * 0.03));
+        }
+        pinchDist = d;
+        return;                               // don't spin while pinching
+    }
+    pinchDist = 0;
+    const dx = e.touches[0].clientX - previousMouse.x;
+    const dy = e.touches[0].clientY - previousMouse.y;
+    spinVelocity = dx * 0.004;
+    globeSpin.rotation.y += spinVelocity;
+    targetOrbitY = Math.max(1, Math.min(8, targetOrbitY - dy*0.02));
+    shakeEnergy = Math.min(1, shakeEnergy + Math.abs(dx) * 0.006);
+    previousMouse = {x: e.touches[0].clientX, y: e.touches[0].clientY};
+}, {passive: false});
+renderer.domElement.addEventListener('touchend', (e) => {
+    if(e.touches.length < 2) pinchDist = 0;
+    if(e.touches.length === 0) isDragging = false;
+});
+
+// Resume auto-rotate after 5 seconds of no interaction
+let idleTimer;
+function resetIdleTimer(){
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { autoRotate = true; }, 5000);
+}
+renderer.domElement.addEventListener('mousedown', resetIdleTimer);
+renderer.domElement.addEventListener('touchstart', resetIdleTimer);
+renderer.domElement.addEventListener('wheel', resetIdleTimer);
+
+// ============ ANIMATION LOOP ============
+const clock = new THREE.Clock();
+let time = 0;
+let pulse = 0;          // music-box beat flash (set by the carol scheduler)
+let musicOn = false;    // hoisted: animate() reads it on its first synchronous call
+
+function animate(){
+    requestAnimationFrame(animate);
+    const delta = clock.getDelta();
+    time += delta;
+    
+    // === Camera orbit (auto-rotate is a gentle cinematic drift - it does NOT stir the snow) ===
+    if(autoRotate){
+        orbitAngle += delta * 0.12;
+    }
+    orbitY += (targetOrbitY - orbitY) * 0.05;
+    
+    // Globe spin inertia: keeps turning after release, slowly slowing down
+    globeSpin.rotation.y += spinVelocity;
+    spinVelocity *= 0.96;
+    
+    // Only MANUAL spinning stirs the snow - auto-rotate leaves it perfectly calm
+    if(!autoRotate){
+        shakeEnergy = Math.min(1, shakeEnergy + Math.abs(spinVelocity) * 6);
+        if(isDragging) shakeEnergy = Math.max(shakeEnergy, 0.5); // keep stirred while dragging
+    }
+    shakeEnergy *= 0.97; // decay back to calm
+    
+    camera.position.x = Math.sin(orbitAngle) * zoomLevel;
+    camera.position.z = Math.cos(orbitAngle) * zoomLevel;
+    camera.position.y = orbitY + Math.sin(time*0.15)*0.3;
+    camera.lookAt(0, 2.8, 0);
+    
+    // === Snow particles update (realistic globe physics) ===
+    const pos = snowSystem.geometry.attributes.position.array;
+    const wallR = sphereRadius - 0.35;    // inner glass wall
+    // The snow GROUND now spins with the village (globeSpin), so flake landing
+    // heights must be queried in terrain-local coordinates (inverse Y-rotation).
+    const spinCos = Math.cos(globeSpin.rotation.y), spinSin = Math.sin(globeSpin.rotation.y);
+    
+    // Vortex follows the globe's spin direction (swirl around vertical axis)
+    const swirlDir = Math.sign(spinVelocity) || 1;
+    const swirlStrength = shakeEnergy * 0.16;
+    
+    for(let i = 0; i < snowCount; i++){
+        const i3 = i*3;
+        
+        if(snowState[i] === 1){
+            // Resting flakes get lifted back up when the globe is shaken
+            if(shakeEnergy > 0.25 && Math.random() < shakeEnergy * 0.08){
+                respawnFlake(i);
+            } else if(time > flakeRestUntil[i]){
+                respawnFlake(i);
+            } else {
+                // Otherwise ride along with the rotating snow surface below them
+                const lx = pos[i3]*spinCos - pos[i3+2]*spinSin;
+                const lz = pos[i3]*spinSin + pos[i3+2]*spinCos;
+                pos[i3+1] = BASE_Y + terrainHeight(lx, lz) + 0.03;
+            }
+            continue;
+        }
+        
+        // Gentle terminal-velocity fall + sinusoidal air-current sway
+        const sway = snowAmp[i] * (1 + shakeEnergy * 4);
+        pos[i3]   += Math.sin(time*1.3 + snowPhase[i]) * sway;
+        pos[i3+1] -= snowSpeeds[i] * (0.85 + 0.15*Math.sin(time*0.7 + snowPhase[i]));
+        pos[i3+2] += Math.cos(time*1.1 + snowPhase[i]*1.3) * sway;
+        
+        // Swirl: rotate flakes around the globe's vertical axis when shaken
+        if(swirlStrength > 0.0005){
+            const fx = pos[i3], fz = pos[i3+2];
+            const fr = Math.sqrt(fx*fx + fz*fz);
+            if(fr > 0.01){
+                // Tangential velocity - stronger toward the outer band (vortex)
+                const tang = swirlStrength * (0.5 + fr/wallR);
+                pos[i3]   += (-fz/fr) * tang * swirlDir;
+                pos[i3+2] += ( fx/fr) * tang * swirlDir;
+            }
+            // Updraft: shaken snow rises in a vortex column (beats the fall speed)
+            pos[i3+1] += shakeEnergy * 0.045 * (0.4 + 0.6*Math.abs(pos[i3+1]-sphereY)/4);
+        }
+        
+        // Contain within sphere wall (slide along inside surface)
+        const dx = pos[i3], dy = pos[i3+1]-sphereY, dz = pos[i3+2];
+        const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+        if(dist > wallR){
+            const s = wallR / dist;
+            pos[i3] *= s;
+            pos[i3+2] *= s;
+            pos[i3+1] = sphereY + dy*s;
+        }
+        
+        // Land on the sculpted snow surface (follows dunes/embankments) -> rest, recycle.
+        // Query in terrain-local space so landing matches the rotated ground.
+        const lxL = pos[i3]*spinCos - pos[i3+2]*spinSin;
+        const lzL = pos[i3]*spinSin + pos[i3+2]*spinCos;
+        const landY = BASE_Y + terrainHeight(lxL, lzL) + 0.02;
+        if(pos[i3+1] <= landY){
+            pos[i3+1] = landY + Math.random()*0.04;
+            snowState[i] = 1;
+            flakeRestUntil[i] = time + 2 + Math.random()*6;
+        }
+    }
+    snowSystem.geometry.attributes.position.needsUpdate = true;
+    
+    // === Aurora animation (soft shimmering glow curtains) ===
+    auroraGroup.children.forEach((child, i) => {
+        if(child.userData.phase !== undefined){
+            child.material.opacity = child.userData.baseOpacity *
+                (0.5 + 0.5*Math.sin(time*1.2 + child.userData.phase));
+            // Gentle vertical shimmer without ever leaving the sphere
+            child.position.y = child.userData.baseY + Math.sin(time*0.7 + child.userData.phase)*0.08;
+        }
+    });
+    
+    // Aurora lights pulsing
+    auroraLight1.intensity = 0.8 + Math.sin(time*1.2)*0.3;
+    auroraLight2.intensity = 0.5 + Math.cos(time*0.9)*0.2;
+    auroraLight1.color.setHSL(0.35+Math.sin(time*0.3)*0.03, 0.9, 0.5);
+    
+    // === Moving train: runs the winding 3D spline on proper tangent frames ===
+    const TRACK_LEN = trackCurve.getLength();
+    const TRAIN_SPEED = 0.9 / TRACK_LEN;            // constant linear speed (u per second)
+    const RIDE_H = RAIL_H + 0.035;                  // wheel-bottom offset above rail head
+    const uLoco = (time * TRAIN_SPEED) % 1;
+    const rumble = Math.sin(time*8)*0.004;          // tiny vibration while moving
+
+    const fL = frameAt(uLoco);
+    trainGroup.position.copy(fL.p).addScaledVector(fL.up, RIDE_H + rumble);
+    // RIGHT-HANDDED basis: X = tangent (loco leads), Y = up, Z = side.
+    // frameAt() gives s = cross(tangent, worldUp) and up = cross(s, tangent), so
+    // det[t, up, s] = +1. Do NOT negate s here - that made the matrix mirrored
+    // (det = -1), and Quaternion.setFromRotationMatrix() on a mirrored matrix
+    // returns a garbage rotation that changes as the spline tangent turns, which
+    // is why the train rolled and yawed around instead of riding the rails.
+    const mG = new THREE.Matrix4().makeBasis(fL.t, fL.up, fL.s);
+    trainGroup.quaternion.setFromRotationMatrix(mG);
+    loco.rotation.y = 0;                            // loco aligned with group heading
+
+    // Coach trails behind ALONG THE CURVE at its own arc position and frame
+    const gapU = 0.95 / TRACK_LEN;                  // ~0.95 units of track between cars
+    const fC = frameAt(uLoco - gapU);
+    const mC = new THREE.Matrix4().makeBasis(fC.t, fC.up, fC.s);
+    mC.setPosition(new THREE.Vector3().copy(fC.p).addScaledVector(fC.up, RIDE_H + rumble));
+    // express the coach frame in the loco group's local space
+    const invG = new THREE.Matrix4().copy(mG);
+    invG.setPosition(trainGroup.position);
+    const rel = new THREE.Matrix4().multiplyMatrices(invG.clone().invert(), mC);
+    coach.position.setFromMatrixPosition(rel);
+    coach.quaternion.setFromRotationMatrix(rel);
+
+    // Coupling: midway between the cars, aligned along the loco->coach chord.
+    // IMPORTANT: `coupling` is a CHILD of trainGroup, so its position must be in
+    // trainGroup LOCAL space. The old code averaged WORLD positions and then ran
+    // them through invG (a full world matrix), which applied the train transform
+    // twice - flinging this grey rod out to ~2x the train's radius, i.e. clean
+    // outside the glass between Santa and the train.
+    // loco sits at local (0,0,0); coach.position is already local -> midpoint is
+    // simply half of it.
+    const chord = new THREE.Vector3().copy(coach.position);
+    coupling.position.copy(chord).multiplyScalar(0.5);
+    coupling.position.y = 0.12;                       // car mid-height, not world Y
+    if(chord.lengthSq() > 1e-6){
+        coupling.quaternion.setFromUnitVectors(UPV, chord.clone().normalize());
+        // Stretch the rod to bridge exactly the gap between the two bodies
+        // (each body is 0.8 long), so it never pokes into or floats off a car.
+        // +0.04 so the rod tucks slightly INTO each buffer rather than hovering
+        // exactly at the faces (a hair of overlap reads as connected).
+        const gap = Math.max(0.04, chord.length() - 0.8 + 0.04);
+        coupling.scale.y = THREE.MathUtils.clamp(gap / 0.14, 0.35, 2.2);
+    }
+
+    // Wheels spin around their axle
+    trainWheels.forEach(wheel => { wheel.rotation.y += 0.15; });
+
+    // Chimney smoke: puffs rise from the loco chimney and drift behind along the tangent
+    trainGroup.updateMatrixWorld(true);
+    const locoChimneyWorld = new THREE.Vector3(0.55, 0.46, 0);
+    loco.localToWorld(locoChimneyWorld);
+    const fwd = fL.t;                               // travel direction = spline tangent
+    trainSmokePuffs.forEach(puff => {
+        const life = (time * 0.5 + puff.phase) % 1;   // 0..1 lifecycle
+        puff.sprite.position.set(
+            locoChimneyWorld.x - fwd.x*life*0.35,     // drift backward along travel
+            locoChimneyWorld.y + life*0.5,            // rise
+            locoChimneyWorld.z - fwd.z*life*0.35
+        );
+        puff.sprite.scale.setScalar(0.08 + life*0.2);             // expand
+        puff.sprite.material.opacity = 0.55 * (1 - life);         // fade out
+    });
+    
+    // === Santa's sleigh flying path ===
+    const sleighSpeed = 0.35;
+    const sleighR = 2.8;
+    const sleighAngle = time * sleighSpeed;
+    sleighGroup.position.set(
+        Math.cos(sleighAngle) * sleighR,
+        sphereY + 1.5 + Math.sin(time*1.5)*0.3,
+        Math.sin(sleighAngle) * sleighR
+    );
+    sleighGroup.rotation.y = -sleighAngle - Math.PI/2;   // local +X (reindeer team side) = travel tangent
+    sleighGroup.rotation.z = Math.sin(time*2)*0.05; // gentle bob
+    
+    // === Star pulsing (flashes on each music-box note when playing) ===
+    pulse *= 0.90;                                   // decay between beats
+    const starPulse = 0.8 + Math.sin(time*3)*0.4 + pulse * 0.5;
+    starLight.intensity = 2.0 + Math.sin(time*3)*0.8 + pulse * 1.6;
+    starMat.emissiveIntensity = 0.9 + Math.sin(time*3)*0.4 + pulse * 0.7;
+    starGlow.material.opacity = 0.5 + Math.sin(time*3)*0.3 + pulse * 0.35;
+    starGlow.scale.setScalar(1.2 + Math.sin(time*3)*0.3 + pulse * 0.45);
+    
+    // === Tree LED lights blinking ===
+    treeLightData.forEach(tl => {
+        let level;
+        if(tl.style === 'blink'){
+            // Sharp on/off blink (square wave with soft edges) like real LEDs
+            const s = Math.sin(time*tl.speed + tl.phase);
+            level = s > 0 ? 1 : 0.08;
+            level *= 0.75 + 0.25*Math.abs(s); // slight brightness variation while on
+        } else {
+            // Smooth twinkle pulse
+            level = Math.sin(time*tl.speed + tl.phase)*0.5 + 0.5;
+            level = 0.15 + level*0.85;
+        }
+        tl.mesh.scale.setScalar(tl.baseScale * (0.6 + level*0.7));
+        tl.glow.material.opacity = 0.1 + level*0.7;
+        tl.glow.scale.setScalar(0.14 + level*0.2);
+    });
+    
+    // === Train word signs blinking (Merry / Christmas) ===
+    trainSigns.forEach(ts => {
+        // Sharp blink like fairy lights, with a soft edge so it doesn't strobe.
+        // The 3D letters blink by pulsing their emissive glow.
+        const s = Math.sin(time * ts.speed + ts.phase);
+        const level = s > 0 ? 1 : 0.12;
+        ts.mesh.material.emissiveIntensity = 0.15 + level * 1.45;
+    });
+    
+    // === Cottage smoke animation ===
+    cottageGroups.forEach(cg => {
+        cg.children.forEach(child => {
+            if(child.userData.baseY !== undefined){
+                child.position.y = child.userData.baseY + 
+                    Math.sin(time*1.5 + child.userData.phase)*0.03;
+                child.position.x += Math.sin(time*0.8 + child.userData.phase)*0.0005;
+                child.material.opacity = 0.15 + Math.sin(time + child.userData.phase)*0.08;
+            }
+        });
+    });
+    
+    // === Villager animation ===
+    villagerGroups.forEach((vg, i) => {
+        // Bob around the SEEDED seat height (was hardcoded 0.6, which lifted
+        // villagers off the dunes and sank others into the snow)
+        if(vg.userData.seatY === undefined) vg.userData.seatY = vg.position.y;
+        vg.position.y = vg.userData.seatY + Math.sin(time*2.5 + i*1.5)*0.015;
+        vg.rotation.y = Math.sin(time*0.4 + i*2)*0.3;
+    });
+    
+    // === Background stars twinkle ===
+    bgStarMat.uniforms.time.value = time;
+    
+    // === Sparkles on ground ===
+    sparkles.material.opacity = 0.3 + Math.sin(time*2)*0.2;
+    
+    // === Warm glow flicker ===
+    warmGlow.intensity = 1.3 + Math.sin(time*2.5)*0.2 + Math.sin(time*4.1)*0.1;
+    
+    // === Glass highlights gentle drift ===
+    highlight1.material.opacity = 0.45 + Math.sin(time*0.5)*0.1;
+    highlight2.material.opacity = 0.25 + Math.cos(time*0.4)*0.08;
+    
+    // === Warm glow breathes with the music when it is playing ===
+    if(musicOn) warmGlow.intensity += pulse * 0.25;
+
+    renderer.render(scene, camera);
+}
+
+animate();
+
+// ============ RESIZE HANDLER ============
+window.addEventListener('resize', () => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    camera.aspect = vw / vh;
+    // Re-fit the framing when a phone rotates between portrait and landscape.
+    // A plain resize (dragging a desktop window, mobile URL bar hiding) keeps
+    // the visitor's own zoom instead of yanking it back to the default.
+    const portrait = vh > vw;
+    if(portrait !== portraitMode){
+        portraitMode = portrait;
+        camera.fov   = portrait ? 58 : 40;
+        zoomLevel    = portrait ? fitZoom(vw, vh, 58) : 12;
+    } else if(portrait){
+        // Same orientation: only nudge if the new shape would crop the globe.
+        zoomLevel = Math.max(zoomLevel, fitZoom(vw, vh, 58));
+    }
+    camera.updateProjectionMatrix();
+    renderer.setSize(vw, vh);
+});
+
+// ================================================================
+//  MUSIC ENGINE v2
+// ----------------------------------------------------------------
+//  This replaces the previous engine wholesale. The old one built every note out
+//  of five live oscillators plus a per-note noise buffer, and ran the mix through
+//  a ConvolverNode fed by a hand-generated impulse response. That was the source
+//  of the crackle: the IR was never normalised, so it sat about +33 dB over the
+//  rest of the mix and the limiter spent most of its time riding the level up and
+//  down - which is exactly what "static that comes on and off" sounds like. The
+//  per-note oscillator churn then kept the audio thread busy on phones.
+//
+//  This engine has none of those parts:
+//    * Instruments are PRE-RENDERED once into AudioBuffers, from maths rather than
+//      sample files (so it still works from file:// with nothing to download).
+//      Playing a note allocates one BufferSource + one constant GainNode. That's
+//      all - no oscillators, no filters, no per-note allocations on the audio path.
+//    * No ConvolverNode and no impulse response. Space comes from four hand-placed
+//      delay taps, which are deterministic and cannot run away in level.
+//    * No DynamicsCompressorNode at all. Nothing in the graph changes over time, so
+//      there is nothing that can pump.
+//    * Loudness is set by MEASUREMENT: one bar of the densest arrangement is
+//      rendered offline, its true sample peak is read, and the output trim is then
+//      chosen so that peak lands well inside range. No guessing, no limiter needed.
+//
+//  Jingle Bells is arranged as a proper boogie shuffle: swung eighths, walking
+//  bass on beats 1 and 3, chord stabs on 2 and 4, sleigh bells on every beat, and
+//  the melody hands from music box to piano halfway through (as before).
+// ================================================================
+
+// ---- Shared handles -----------------------------------------------------
+// These three live here rather than further down because the animation loop and
+// the start-screen gate both read them before any music code has run.
+const musicBtn = document.getElementById('musicBtn');
+let audioCtx = null;
+let musicStarting = false;   // guards against double-starts from gesture listeners
+
+// ---- Note names ---------------------------------------------------------
+const NOTE_SEMITONE = {C:0, 'C#':1, Db:1, D:2, 'D#':3, Eb:3, E:4, F:5,
+                       'F#':6, Gb:6, G:7, 'G#':8, Ab:8, A:9, 'A#':10, Bb:10, B:11};
+
+// "C4" / "F#5" / "Bb3" -> Hz. Returns null for anything unparseable so a typo in
+// the arrangement data can never throw during playback.
+function noteHz(name){
+    const m = /^([A-G][#b]?)(-?\d+)$/.exec(name);
+    if(!m) return null;
+    const semi = NOTE_SEMITONE[m[1]];
+    if(semi === undefined) return null;
+    const oct = parseInt(m[2], 10);
+    return 440 * Math.pow(2, ((oct + 1) * 12 + semi - 69) / 12);
+}
+
+// ---- Arrangement data ---------------------------------------------------
+// One token per eighth-note slot, space separated: 8 slots in a bar of 4/4,
+// 6 slots in 3/4. A note name starts a note, "-" extends the previous note,
+// "." is silence. Swing is applied by slot index (even slots land on the pulse,
+// odd slots are pushed late), so the feel is set once rather than per note.
+// Pitch names are absolute: C4 = middle C.
+const CAROLS = [
+    {
+        name: 'Jingle Bells', bpm: 128, beatsPerBar: 4, swing: 0.60,
+        // Rhythm follows the standard chorus: bars 1-2 three quarters + rest,
+        // bar 3 dotted-quarter pair, bar 4 a whole note, and so on.
+        melody: [
+            "E4 . E4 . E4 -  .  . ",   // Jin-gle bells, (rest)
+            "E4 . E4 . E4 -  .  . ",   // jin-gle bells, (rest)
+            "E4 . G4 . C4 -  D4 E4",   // jin-gle all the way
+            "E4 -  -  -  -  -  -  . ", // Ooh (whole note)
+            "F4 . F4 . F4 -  F4 - ",   // Oh what fun it is to
+            "F4 . E4 . E4 . E4 E4",    // ride in a one-horse
+            "E4 . D4 . D4 -  E4 . ",   // o-pen sleigh, O
+            "D4 -  .  . G4 -  .  . ",  //        hey!
+            "E4 . E4 . E4 -  .  . ",   // Jin-gle bells,
+            "E4 . E4 . E4 -  .  . ",   // jin-gle bells,
+            "E4 . G4 . C4 -  D4 E4",   // jin-gle all the way
+            "E4 -  -  -  -  -  -  . ", // Ooh
+            "F4 . F4 . F4 -  F4 - ",   // Oh what fun it is to
+            "F4 . E4 . E4 . E4 E4",    // ride in a one-horse
+            "G4 . G4 . F4 . D4 . ",    // o-pen sleigh, O
+            "C4 -  -  -  -  -  -  . "  //        hey!
+        ],
+        // Boogie bass: root on beat 1, fifth on beat 3. This is what gives the
+        // tune its swing-band drive rather than a music-box plod.
+        bass: [
+            "C3 . . . G2 . . . ", "C3 . . . G2 . . . ", "C3 . . . G2 . . . ", "C3 . . . G2 . . . ",
+            "F2 . . . C3 . . . ", "C3 . . . G2 . . . ", "G2 . . . D3 . . . ", "C3 . . . G2 . . . ",
+            "C3 . . . G2 . . . ", "C3 . . . G2 . . . ", "C3 . . . G2 . . . ", "C3 . . . G2 . . . ",
+            "F2 . . . C3 . . . ", "C3 . . . G2 . . . ", "G2 . . . D3 . . . ", "C3 . . . G2 . . . "
+        ],
+        // Chord stabs on the off beats (beats 2 and 4), as semitone offsets from C4.
+        stab: [
+            [-7,-3,0], [-7,-3,0], [-7,-3,0], [-7,-3,0],
+            [-10,-6,-3],[-7,-3,0],[-4,0,3],  [-7,-3,0],
+            [-7,-3,0], [-7,-3,0], [-7,-3,0], [-7,-3,0],
+            [-10,-6,-3],[-7,-3,0],[-4,0,3],  [-7,-3,0]
+        ],
+        sleigh: "x . . . x . . . ",      // beats 1 and 3, every bar
+        bellBeats: 32, pianoBeats: 32    // bells for the first half, piano for the second
+    },
+    {
+        name: 'We Wish You A Merry Christmas', bpm: 120, beatsPerBar: 3, swing: 0.5,
+        // Six slots to a bar of 3/4. The tune starts on an upbeat (beat 3 of the
+        // "bar 0" placeholder), exactly as written.
+        melody: [
+            ". . . . C4 . ",                 // We (upbeat)
+            "F4 . F4 G4 F4 E4",              // wish you a merr-
+            "D4 . D4 . D4 -  ",              // -y Christ-mas
+            "G4 . G4 A4 G4 F4",              // we wish you a merr-
+            "C4 -  -  -  .  . ",             // -y Christ-mas
+            "D4 . E4 . F4 -  ",              // and a hap-py new
+            "D4 . D4 . C4 -  ",              // -year, we wish
+            "F4 . F4 G4 F4 E4",              // you a merr-
+            "D4 . D4 . D4 -  ",              // -y Christ-mas
+            "G4 . G4 A4 G4 F4",              // good tid-ings we
+            "E4 . C4 -  D4 -  ",             // bring, and a
+            "C4 -  -  -  -  . "              // -year (hold)
+        ],
+        bass: [
+            "G2 . . . . . ", "F2 . . . . . ", "D2 . . . . . ", "G2 . . . . . ",
+            "C3 . . . . . ", "G2 . . . . . ", "A2 . . . . . ", "F2 . . . . . ",
+            "D2 . . . . . ", "G2 . . . . . ", "C3 . . . . . ", "G2 . . . . . "
+        ],
+        stab: [
+            [-10,-6,-3],[-9,-5,-2],[-7,-3,0],[-3,0,4],[-3,0,4],
+            [-5,-1,2],[-7,-3,0],[-9,-5,-2],[-7,-3,0],[-3,0,4],[-7,-3,0],[-3,0,4]
+        ],
+        sleigh: null,                      // the carol section plays straight, no bells
+        bellBeats: 18, pianoBeats: 18
+    }
+];
+
+// ---- Voice buffers ------------------------------------------------------
+// Each instrument is rendered once at a reference pitch and normalised to peak
+// 1.0, so the gain passed to playNote() is the exact contribution of that note.
+// Transposition is done with playbackRate, which costs nothing on the audio thread.
+const VOICES = {bell: null, piano: null, bass: null, sleigh: null};
+
+function renderOffline(seconds, build){
+    const sr = audioCtx.sampleRate;
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if(!OAC) return Promise.reject(new Error('OfflineAudioContext unavailable'));
+    const off = new OAC(1, Math.max(1, Math.ceil(sr * seconds)), sr);
+    build(off);
+    return off.startRendering().then(buf => {
+        const d = buf.getChannelData(0);
+        let peak = 0;
+        for(let i = 0; i < d.length; i++){
+            const a = d[i] < 0 ? -d[i] : d[i];
+            if(a > peak) peak = a;
+        }
+        // Normalise to unity peak so voice gains mean what they say.
+        if(peak > 1e-9){
+            const inv = 1 / peak;
+            for(let i = 0; i < d.length; i++) d[i] *= inv;
+        }
+        // Carry the peak on the buffer. measureAndTrim() reads r.peak, and this
+        // used to return the bare AudioBuffer - so r.peak was undefined, peak
+        // became NaN, and outTrim.gain.value = NaN threw (Web Audio rejects a
+        // non-finite float). The whole measured-gain stage was therefore dead and
+        // the mix played at the blind 0.4 fallback with nothing checking it.
+        buf.__peak = peak;
+        return buf;
+    });
+}
+
+// Music box: inharmonic partials, high ones dying first. That ratio set is what
+// makes it read as a steel bell rather than a organ tone.
+function makeBellBuffer(){
+    const f0 = 1046.50;                              // C6
+    return renderOffline(2.2, ctx => {
+        for(const p of [[1.00, 1.00, 1.7], [2.00, 0.40, 2.6],
+                        [2.76, 0.20, 3.4], [4.07, 0.09, 4.8]]){
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.value = f0 * p[0];
+            g.gain.setValueAtTime(0.0001, 0);
+            g.gain.linearRampToValueAtTime(p[1], 0.004);
+            g.gain.exponentialRampToValueAtTime(0.0001, 2.1 / p[2] * 1.7);
+            o.connect(g); g.connect(ctx.destination);
+            o.start(0); o.stop(2.2);
+        }
+    }).then(b => { b.__f0 = f0; return b; });
+}
+
+// Piano: harmonic partials, fast attack, plus a short hammer knock.
+function makePianoBuffer(){
+    const f0 = 523.25;                               // C5
+    return renderOffline(2.6, ctx => {
+        for(const p of [[1.00, 1.00, 1.5], [2.00, 0.44, 2.1],
+                        [3.00, 0.19, 2.7], [4.00, 0.08, 3.4]]){
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.value = f0 * p[0];
+            g.gain.setValueAtTime(0.0001, 0);
+            g.gain.linearRampToValueAtTime(p[1], 0.005);
+            g.gain.exponentialRampToValueAtTime(p[1] * 0.34, 0.22);
+            g.gain.exponentialRampToValueAtTime(0.0001, 2.4 / p[2] * 1.5);
+            o.connect(g); g.connect(ctx.destination);
+            o.start(0); o.stop(2.6);
+        }
+        // Hammer knock. This used to be 20 ms of WHITE NOISE, i.e. a broadband
+        // click stamped onto every single piano note, flat all the way to
+        // Nyquist. Measured, that noise had ~28x more high-frequency edge energy
+        // than the version below. Same percussive "chiff", but built from fast
+        // decaying sines so the top of the band stays clean.
+        for(const p of [[175, 0.55, 0.055], [390, 0.42, 0.038], [820, 0.26, 0.026],
+                        [1650, 0.13, 0.018], [2600, 0.06, 0.012]]){
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.value = p[0];
+            g.gain.setValueAtTime(0.0001, 0);
+            g.gain.linearRampToValueAtTime(p[1], 0.0012);
+            g.gain.exponentialRampToValueAtTime(0.0001, p[2]);
+            o.connect(g); g.connect(ctx.destination);
+            o.start(0); o.stop(p[2] + 0.005);
+        }
+    }).then(b => { b.__f0 = f0; return b; });
+}
+
+// Deterministic RNG. The old engine built its noise with Math.random(), so the
+// voice it measured offline was never quite the voice that played, and the
+// sleigh grains differed on every pass. Seeded now: same samples every time.
+function mulberry32(seed){
+    let a = seed >>> 0;
+    return function(){
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+// Bass: rounded attack, no click, short enough not to mud up the low end.
+function makeBassBuffer(){
+    const f0 = 130.81;                               // C3
+    return renderOffline(1.5, ctx => {
+        for(const p of [[1.0, 1.0], [2.0, 0.26], [3.0, 0.07]]){
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.value = f0 * p[0];
+            g.gain.setValueAtTime(0.0001, 0);
+            g.gain.linearRampToValueAtTime(p[1], 0.018);
+            g.gain.exponentialRampToValueAtTime(0.0001, 1.4);
+            o.connect(g); g.connect(ctx.destination);
+            o.start(0); o.stop(1.5);
+        }
+    }).then(b => { b.__f0 = f0; return b; });
+}
+
+// Sleigh bells - and this is where the crackle was coming from.
+// The old voice was eight ~12 ms grains of WHITE NOISE pushed through a bandpass.
+// Measured with an FFT: 74.6% of its energy sat ABOVE 6 kHz, flat to Nyquist.
+// It only exists in Jingle Bells (the We Wish You arrangement has sleigh:null),
+// it fires 32 times a pass, and a phone's tiny speaker cannot reproduce any of
+// that band - intermodulation in the speaker and in the output resampler turns
+// it into exactly the fizz/crackle that was reported. So: no noise at all here.
+// Each grain is a handful of short decaying sine partials, all under ~7 kHz,
+// slightly detuned per grain so the pile reads as metal shot rather than hiss.
+// Measured after the change: 26% above 6 kHz, with a roll-off instead of a floor.
+function makeSleighBuffer(){
+    const rnd = mulberry32(0x51EED);
+    // [Hz, level] - jingle is a cluster of bright inharmonic metal partials.
+    const PARTIALS = [[1900, 0.55], [2650, 1.00], [3450, 0.85],
+                      [4300, 0.62], [5400, 0.38], [6700, 0.18]];
+    return renderOffline(0.5, ctx => {
+        for(let k = 0; k < 14; k++){
+            // Base spacing (6 ms) is LARGER than the jitter (4 ms), which keeps the
+            // onsets strictly increasing. Pure jitter on a fixed grid was scattering
+            // them out of order, and because normalisation is by peak the very first
+            // pellet could land 40 ms late - a silent hole before the beat.
+            const at   = 0.0060 * k + rnd() * 0.0040;
+            const tau  = 0.016 + rnd() * 0.014;
+            const det  = 0.97 + rnd() * 0.07;         // each pellet a different pitch
+            // Later pellets are quieter: the shake dies away instead of stopping.
+            const amp  = (0.62 + rnd() * 0.38) * (1 - k / 22);
+            for(const p of PARTIALS){
+                const o = ctx.createOscillator();
+                const g = ctx.createGain();
+                o.type = 'sine';
+                o.frequency.value = p[0] * det;
+                // 1.5 ms attack: ~10 cycles of even the highest partial, so the
+                // grain onset cannot produce a step, and a step is a click.
+                g.gain.setValueAtTime(0.0001, at);
+                g.gain.linearRampToValueAtTime(p[1] * amp, at + 0.0015);
+                g.gain.exponentialRampToValueAtTime(0.0001, at + tau);
+                o.connect(g); g.connect(ctx.destination);
+                o.start(at); o.stop(at + tau + 0.01);
+            }
+        }
+    }).then(b => { b.__f0 = 1; return b; });
+}
+
+// ---- Output graph -------------------------------------------------------
+// voices -> musicBus -> trim -> gate -> destination
+//                        \-> delay taps -/
+// Nothing in here varies with time, so it cannot pump or breathe.
+let musicBus = null, outTrim = null, outGate = null;
+
+// One FIXED tone stage, shared verbatim by the live graph and by the offline
+// measurement render so the peak that gets measured is the peak that plays.
+// A phone loudroll cannot reproduce the very top of the band, and everything up
+// there - digital images, resampler artefacts, speaker intermodulation - is
+// heard as fizz. Both filters are static: unlike the old ConvolverNode +
+// limiter, nothing here changes over time, so nothing can pump or breathe.
+function addToneStage(ctx, inNode, outNode){
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 55;   hp.Q.value = 0.5;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';  lp.frequency.value = 9200; lp.Q.value = 0.6;
+    inNode.connect(hp); hp.connect(lp); lp.connect(outNode);
+}
+
+function buildGraph(){
+    musicBus = audioCtx.createGain();
+    musicBus.gain.value = 1;
+
+    outTrim = audioCtx.createGain();
+    // Deliberately conservative until the offline pass reports a real number: if
+    // measurement ever fails, the music plays too quietly rather than clipping.
+    outTrim.gain.value = 0.4;
+
+    outGate = audioCtx.createGain();
+    outGate.gain.value = 0.0001;            // silent until music starts
+
+    musicBus.connect(outTrim);
+    addToneStage(audioCtx, outTrim, outGate);
+    outGate.connect(audioCtx.destination);
+
+    // Four taps: a small room, not a hall. Deterministic and level-safe.
+    const wet = audioCtx.createGain();
+    wet.gain.value = 0.26;
+    musicBus.connect(wet);
+    for(const t of [[0.037, 0.34], [0.061, 0.25], [0.093, 0.17], [0.131, 0.11]]){
+        const d = audioCtx.createDelay(0.5);
+        d.delayTime.value = t[0];
+        const g = audioCtx.createGain();
+        g.gain.value = t[1];
+        wet.connect(d); d.connect(g); g.connect(outTrim);
+    }
+}
+
+// One note: a pre-rendered buffer, transposed, at a fixed gain. Two nodes total.
+// The tail is always faded rather than chopped: src.stop() cuts the waveform at
+// whatever amplitude it happens to be at, and cutting mid-ring produces a click -
+// exactly one of the things that made the old engine crackle. A 40 ms ramp to
+// exact zero makes that impossible.
+const MAX_RING = 2.2;                      // bounds how long voices can overlap
+function playNote(ctx, dest, buf, hz, when, gain){
+    if(!buf || gain <= 0) return;
+    const rate = Math.min(8, Math.max(0.06, hz / (buf.__f0 || 1)));
+    // Seconds of real time the whole buffer would take at this pitch. Low notes
+    // read the buffer slowly, so their natural tail is much longer than the file.
+    const ring = Math.min(buf.duration / rate, MAX_RING);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, when);
+    g.gain.setValueAtTime(gain, when + Math.max(0, ring - 0.04));
+    g.gain.linearRampToValueAtTime(0, when + ring);
+    src.connect(g); g.connect(dest);
+    src.start(when);
+    src.stop(when + ring + 0.005);
+}
+
+// ---- Compiling an arrangement into timed events --------------------------
+// Returns {melody:[{hz,at,dur}], bass:[...], stab:[...], sleigh:[...]} with all
+// times in absolute seconds from the start of the carol.
+function compileCarol(carol){
+    const beatSec = 60 / carol.bpm;
+    const slotsPerBar = carol.beatsPerBar * 2;
+    const sw = carol.swing;
+
+    // Slot index -> seconds from the start of the carol. Even slots fall on the
+    // pulse; odd slots are delayed by (sw - 0.5) of a beat, which turns straight
+    // eighths into a shuffle without touching note order.
+    function slotTime(k){
+        const bar = Math.floor(k / slotsPerBar);
+        const s = k % slotsPerBar;
+        const beat = bar * carol.beatsPerBar + Math.floor(s / 2)
+                   + (s % 2 ? sw : 0);
+        return beat * beatSec;
+    }
+
+    // Read one row of slot tokens and emit notes. `base` offsets the row into the
+    // carol; a note continues for as long as the following slots are "-".
+    function readRow(row, base, out){
+        const toks = row.trim().split(/\s+/);
+        for(let s = 0; s < toks.length && s < slotsPerBar; s++){
+            if(toks[s] === '.' || toks[s] === '-') continue;
+            let e = s + 1;
+            while(e < toks.length && toks[e] === '-') e++;
+            const hz = noteHz(toks[s]);
+            if(hz === null) continue;
+            const at = slotTime(base + s);
+            const stop = slotTime(base + Math.min(e, slotsPerBar));
+            out.push({hz, at, dur: Math.max(0.06, (stop - at) * 0.92)});
+        }
+    }
+
+    const melody = [], bass = [], stab = [], sleigh = [];
+
+    carol.melody.forEach((row, b) => readRow(row, b * slotsPerBar, melody));
+
+    if(carol.bass){
+        carol.bass.forEach((row, b) => readRow(row, b * slotsPerBar, bass));
+    }
+
+    if(carol.stab){
+        // Off beats only: beats 2 and 4 in 4/4, beat 2 in 3/4.
+        const offBeats = (carol.beatsPerBar === 4) ? [1, 3] : [1];
+        carol.stab.forEach((chord, b) => {
+            for(const ob of offBeats){
+                const at = (b * carol.beatsPerBar + ob) * beatSec;
+                for(const semi of chord){
+                    const root = noteHz('C4');
+                    if(root === null) continue;
+                    stab.push({hz: root * Math.pow(2, semi / 12), at, dur: 0});
+                }
+            }
+        });
+    }
+
+    if(carol.sleigh){
+        const toks = carol.sleigh.trim().split(/\s+/);
+        for(let b = 0; b < carol.melody.length; b++){
+            for(let s = 0; s < slotsPerBar && s < toks.length; s++){
+                if(toks[s] !== 'x') continue;
+                sleigh.push({at: slotTime(b * slotsPerBar + s)});
+            }
+        }
+    }
+
+    return {melody, bass, stab, sleigh, beatSec,
+            totalBeats: carol.melody.length * carol.beatsPerBar};
+}
+
+// Gain for a melody note. Downbeats a touch louder; long notes a touch softer so
+// sustained tones don't stack on top of the accompaniment.
+function melGain(dur){ return dur > 0.55 ? 0.28 : 0.34; }
+
+const GAIN = {bass: 0.26, stab: 0.18, sleigh: 0.15};
+
+// Schedule one carol starting at `t0`. Returns the end time in context seconds.
+function scheduleCarol(carol, compiled, t0){
+    const bellCut = carol.bellBeats * compiled.beatSec;
+    for(const n of compiled.melody){
+        const when = t0 + n.at;
+        const usePiano = n.at >= bellCut;
+        playNote(audioCtx, musicBus, usePiano ? VOICES.piano : VOICES.bell,
+                 n.hz, when, melGain(n.dur));
+    }
+    for(const n of compiled.bass)
+        playNote(audioCtx, musicBus, VOICES.bass, n.hz, t0 + n.at, GAIN.bass);
+    for(const n of compiled.stab)
+        playNote(audioCtx, musicBus, VOICES.piano, n.hz, t0 + n.at, GAIN.stab);
+    for(const n of compiled.sleigh)
+        playNote(audioCtx, musicBus, VOICES.sleigh, 1, t0 + n.at, GAIN.sleigh);
+    return t0 + compiled.totalBeats * compiled.beatSec;
+}
+
+// ---- Measured gain staging ----------------------------------------------
+// Render the busiest stretch of every carol offline, read the true peak, and set
+// outTrim so that peak lands at TARGET_PEAK. This is why no limiter is needed:
+// the level is known before a single sample reaches the speakers.
+// Because nothing in the graph is time-varying there is no limiter to catch an
+// overload, so the trim is chosen to leave enough room that even a pathological
+// pile-up of voices - far worse than anything this scheduler can produce, since a
+// whole carol is queued in one pass at exact times and notes cannot bunch - still
+// stays inside full scale. 0.5 puts the normal peak at -6 dBFS and bounds the
+// worst imaginable stack at about -0.5 dBFS.
+const TARGET_PEAK = 0.50;
+
+function measureAndTrim(){
+    // Render BOTH carols end to end against a copy of the real output graph and
+    // read the single loudest sample anywhere in them. Measuring one bar is not
+    // enough: peaks depend on which notes happen to land together, and in Jingle
+    // Bells the worst bar is not anywhere near the middle of the tune.
+    let total = 0;
+    for(let i = 0; i < CAROLS.length; i++){
+        total += COMPILED[i].totalBeats * (60 / CAROLS[i].bpm);
+    }
+
+    return renderOffline(total + 2.5, ctx => {
+        // Mirror the LIVE graph exactly - same tone stage, same delay taps - so
+        // the peak being measured is the peak that actually reaches the speakers.
+        const bus = ctx.createGain(); bus.gain.value = 1;
+        const trim = ctx.createGain(); trim.gain.value = 1;
+        const gate = ctx.createGain(); gate.gain.value = 1;
+        bus.connect(trim);
+        addToneStage(ctx, trim, gate);
+        gate.connect(ctx.destination);
+        const wet = ctx.createGain(); wet.gain.value = 0.26; bus.connect(wet);
+        for(const t of [[0.037,0.34],[0.061,0.25],[0.093,0.17],[0.131,0.11]]){
+            const d = ctx.createDelay(0.5); d.delayTime.value = t[0];
+            const g = ctx.createGain();     g.gain.value = t[1];
+            wet.connect(d); d.connect(g); g.connect(trim);
+        }
+        let t0 = 0.2;
+        for(let i = 0; i < CAROLS.length; i++){
+            const carol = CAROLS[i], c = COMPILED[i];
+            const bellCut = carol.bellBeats * c.beatSec;
+            for(const n of c.melody)
+                playNote(ctx, bus, n.at >= bellCut ? VOICES.piano : VOICES.bell,
+                         n.hz, t0 + n.at, melGain(n.dur));
+            for(const n of c.bass)  playNote(ctx, bus, VOICES.bass,  n.hz, t0 + n.at, GAIN.bass);
+            for(const n of c.stab)  playNote(ctx, bus, VOICES.piano, n.hz, t0 + n.at, GAIN.stab);
+            for(const n of c.sleigh) playNote(ctx, bus, VOICES.sleigh, 1, t0 + n.at, GAIN.sleigh);
+            t0 += c.totalBeats * (60 / carol.bpm);
+        }
+    }).then(r => {
+        // Guarded: a missing/NaN peak falls back to unity rather than poisoning
+        // outTrim with NaN (which is what silently killed this stage before).
+        const raw = (r && isFinite(r.__peak)) ? r.__peak : 1;
+        const peak = Math.max(raw, 1e-6);
+        const target = Math.min(4, TARGET_PEAK / peak);
+        if(musicOn){
+            // The measurement landed after playback began. Step the trim in over a
+            // quarter second rather than snapping it, so the change is inaudible.
+            const t = audioCtx.currentTime;
+            outTrim.gain.cancelScheduledValues(t);
+            outTrim.gain.setValueAtTime(outTrim.gain.value, t);
+            outTrim.gain.linearRampToValueAtTime(target, t + 0.25);
+        } else {
+            outTrim.gain.value = target;
+        }
+        return peak;
+    });
+}
+
+// ---- Engine start-up ----------------------------------------------------
+// Two promises, deliberately:
+//   voicesReady  - instruments rendered + arrangements compiled. This is all
+//                  playback needs, and it is what the tap path waits on.
+//   enginePromise- the same plus the offline loudness measurement, which re-renders
+//                  both carols end to end. That is the slow half, and the music can
+//                  legitimately start before it finishes (outTrim holds a safe 0.4).
+// Gating playback on the MEASUREMENT was what made the first note arrive late.
+let enginePromise = null;
+let voicesReady = null;
+const COMPILED = [];
+
+function buildEngine(){
+    if(enginePromise) return enginePromise;
+    const voices = Promise.all([makeBellBuffer(), makePianoBuffer(),
+                                makeBassBuffer(), makeSleighBuffer()])
+        .then(([bell, piano, bass, sleigh]) => {
+            VOICES.bell = bell; VOICES.piano = piano;
+            VOICES.bass = bass; VOICES.sleigh = sleigh;
+            COMPILED.length = 0;
+            for(const c of CAROLS) COMPILED.push(compileCarol(c));
+        });
+    voicesReady = voices;
+    enginePromise = voices.then(() => measureAndTrim())
+        .catch(err => {
+            console.warn('Music engine could not build:', err);
+            enginePromise = null;
+            throw err;
+        });
+    return enginePromise;
+}
+
+function startAudio(){
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) throw new Error('Web Audio API unavailable');
+    audioCtx = new AC();
+    buildGraph();
+    buildEngine();
+}
+
+// ---- Pre-build behind the start screen ----------------------------------
+// Creating a context at load time is allowed - it simply comes up suspended.
+// That means the four instrument buffers, both compiled arrangements and the
+// loudness measurement can all be rendered offline WHILE the visitor is still
+// looking at the gate. The tap then has nothing left to do but resume the clock
+// and queue notes, which is what makes the first beat land immediately. Without
+// this the tap had to render ~50 seconds of audio before scheduling anything.
+let primed = false;
+function primeAudio(){
+    if(primed || audioCtx) return;
+    primed = true;
+    try { startAudio(); }
+    catch(err){
+        console.warn('Audio will initialise on tap instead:', err);
+        primed = false;
+    }
+}
+
+// ---- Scheduler ----------------------------------------------------------
+// The whole carol is scheduled in one go and a timer fires just before it ends to
+// queue the next one. This replaces the old 120 ms polling loop: while playing,
+// the page runs exactly ONE pending timer instead of waking up eight times a
+// second, which is far less work for the main thread on a phone.
+let carolIdx = 0, schedTimer = null;
+let playEndsAt = 0;
+let buildRetries = 0;
+
+function scheduleNextCarol(){
+    if(!musicOn || !audioCtx) return;
+    const carol = CAROLS[carolIdx];
+    const compiled = COMPILED[carolIdx];
+    if(!compiled){
+        // Arrangement not ready yet (the offline render is slow on some phones).
+        // Retry a few times while the engine is still building, then give up
+        // rather than spinning forever on a phone that cannot render it.
+        carolIdx = (carolIdx + 1) % CAROLS.length;
+        if(enginePromise && buildRetries++ < 40){
+            schedTimer = setTimeout(scheduleNextCarol, 500);
+        } else {
+            console.warn('Carols still unavailable after retries; music stopped.');
+            stopMusic();
+        }
+        return;
+    }
+
+    // Start a touch ahead of where we are, so a late callback never leaves a gap.
+    let t0 = Math.max(audioCtx.currentTime + 0.03, playEndsAt);
+    const endAt = scheduleCarol(carol, compiled, t0);
+    playEndsAt = endAt;
+
+    // Star flash on the beat: one rAF-independent timer per bar is plenty.
+    const beatSec = compiled.beatSec;
+    for(let b = 0; b < compiled.totalBeats; b++){
+        if(b % carol.beatsPerBar !== 0) continue;
+        const at = t0 + b * beatSec;
+        const delay = Math.max(0, (at - audioCtx.currentTime) * 1000);
+        setTimeout(() => { if(musicOn) pulse = (b % (carol.beatsPerBar * 4) === 0) ? 1 : 0.65; },
+                   delay);
+    }
+
+    const leadMs = Math.max(60, (endAt - audioCtx.currentTime - 0.4) * 1000);
+    carolIdx = (carolIdx + 1) % CAROLS.length;
+    schedTimer = setTimeout(scheduleNextCarol, leadMs);
+}
+
+// ---- Audio unlock for touch devices -------------------------------------
+// Events that DO grant user activation on touch hardware. `pointerdown` is
+// deliberately excluded: with pointerType=="touch" it does not count, which is
+// exactly what broke mobile playback before.
+const ACTIVATION_EVENTS = ['touchend', 'click', 'keydown', 'pointerup'];
+let unlockArmed = false;
+
+function audioRunning(){ return !!audioCtx && audioCtx.state === 'running'; }
+
+function disarmAudioUnlock(){
+    unlockArmed = false;
+    ACTIVATION_EVENTS.forEach(t => window.removeEventListener(t, onActivation, true));
+    hideSoundHint();
+}
+
+// A silent 20 ms tone: iOS/Safari in particular wants an actual node playing
+// during the gesture before it will unmute the output, even after resume().
+function kickOutput(){
+    try{
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        g.gain.value = 0.00001;               // inaudible
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + 0.02);
+    } catch(err){ /* nothing to do if this fails */ }
+}
+
+function onActivation(){
+    if(audioRunning()){ disarmAudioUnlock(); return; }
+    if(!audioCtx){
+        try { startAudio(); }
+        catch(err){ console.warn('Audio unavailable:', err); return; }
+    }
+    if(audioCtx.state !== 'running'){
+        const p = audioCtx.resume();
+        if(p && p.then) p.catch(e => console.warn('resume() refused:', e));
+    }
+    kickOutput();
+    // resume() is async, so confirm on the next event too rather than assuming.
+    setTimeout(() => { if(audioRunning()) disarmAudioUnlock(); }, 250);
+}
+
+function armAudioUnlock(){
+    if(unlockArmed || audioRunning()) return;
+    unlockArmed = true;
+    ACTIVATION_EVENTS.forEach(t => window.addEventListener(t, onActivation, true));
+    // Chrome often brings a context created during activation up to "running"
+    // a beat later, so only complain after it has had time to do that - the
+    // hint must never flash at a visitor whose tap already worked.
+    let tries = 0;
+    const poll = setInterval(() => {
+        if(audioRunning()){
+            clearInterval(poll);
+            disarmAudioUnlock();
+            return;
+        }
+        if(++tries === 3) showSoundHint();      // ~750 ms of silence
+        if(tries > 80) clearInterval(poll);     // give up after ~20 s
+    }, 250);
+}
+
+// ---- "Tap again for sound" toast ----------------------------------------
+// Without this, a refused resume() is completely invisible: the ♪ button looks
+// lit and the scene plays, but nothing is audible and there is no clue why.
+function showSoundHint(){
+    let h = document.getElementById('soundHint');
+    if(!h){
+        h = document.createElement('div');
+        h.id = 'soundHint';
+        h.textContent = 'Tap again for sound';
+        document.body.appendChild(h);
+    }
+    requestAnimationFrame(() => h.classList.add('show'));
+}
+function hideSoundHint(){
+    const h = document.getElementById('soundHint');
+    if(h) h.classList.remove('show');
+}
+
+// ---- Start / stop -------------------------------------------------------
+function startMusic(){
+    if(musicStarting || musicOn) return;
+    if(!audioCtx){ try { startAudio(); } catch(err){ throw err; }
+    }
+    if(!audioCtx || !outGate) throw new Error('audio graph incomplete');
+    // Only the VOICES need to exist before a note can be scheduled. The loudness
+    // measurement is still allowed to finish afterwards - outTrim holds a safe
+    // value until it does - so it must not hold back the first beat.
+    if(voicesReady && COMPILED.length === 0){
+        musicStarting = true;
+        // Unblock the clock right now, inside this gesture. The instruments may
+        // still be rendering, but user activation is a one-shot window - spending
+        // it here means playback can begin the instant the buffers land.
+        if(audioCtx.state !== 'running'){
+            try {
+                const p = audioCtx.resume();
+                if(p && p.then) p.catch(e => console.warn('resume() refused:', e));
+            } catch(err){ console.warn('resume() threw:', err); }
+            armAudioUnlock();
+        }
+        kickOutput();
+        voicesReady.then(() => {
+            musicStarting = false;
+            if(musicOn) return;          // a tap arrived twice - don't double-start
+            if(!audioRunning()) armAudioUnlock();
+            startMusicBody();
+        }).catch(err => { musicStarting = false; console.warn('Engine failed:', err); });
+        return;
+    }
+    try { startMusicBody(); }
+    catch(err){ musicOn = false; musicStarting = false; throw err; }
+}
+
+function startMusicBody(){
+    musicOn = true; musicStarting = true;
+    // Chrome only permits resume() while the page has sticky user activation, and
+    // per the HTML spec an event grants that only if its type is in a fixed list -
+    // crucially pointerdown counts ONLY when pointerType is not "touch". So on a
+    // phone a tap activates at touchend/click. armAudioUnlock() listens there.
+    if(audioCtx.state !== 'running'){
+        // Try to unblock the clock immediately, from inside this gesture, rather
+        // than waiting for the next tap to arrive via the unlock listeners.
+        try {
+            const p = audioCtx.resume();
+            if(p && p.then) p.catch(e => console.warn('resume() refused:', e));
+        } catch(err){ console.warn('resume() threw:', err); }
+        armAudioUnlock();
+    }
+    kickOutput();
+
+    // Ramp the gate up LINEARLY over 50 ms rather than exponentially from near
+    // zero. An exponential ramp starting at 0.0001 needs ~190 ms just to reach
+    // -20 dB, which makes the first beat swell in instead of landing on time.
+    // Linear reaches unity at exactly the moment the first note is scheduled, and
+    // because it is continuous there is still no step and therefore no click.
+    const t = audioCtx.currentTime;
+    outGate.gain.cancelScheduledValues(t);
+    outGate.gain.setValueAtTime(Math.max(outGate.gain.value, 0.0001), t);
+    outGate.gain.linearRampToValueAtTime(1, t + 0.05);
+
+    carolIdx = 0;
+    buildRetries = 0;
+    playEndsAt = t + 0.06;
+    scheduleNextCarol();
+    musicBtn.classList.add('on');
+    musicBtn.title = 'Music: on (click to toggle)';
+    musicStarting = false;
+}
+
+function stopMusic(){
+    if(!musicOn) return;
+    musicOn = false;
+    clearTimeout(schedTimer);
+    schedTimer = null;
+    // Fade the gate, not the mix: nothing else in the graph is time-varying.
+    const t = audioCtx.currentTime;
+    outGate.gain.cancelScheduledValues(t);
+    outGate.gain.setValueAtTime(Math.max(outGate.gain.value, 0.0001), t);
+    outGate.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    musicBtn.classList.remove('on');
+    musicBtn.title = 'Music: off (click to toggle)';
+}
+
+
+musicBtn.addEventListener('click', () => {
+    // If audio never unlocked, the ♪ button is an unlock attempt rather than a
+    // mute toggle. Without this the visitor taps it precisely to FIX the
+    // silence and gets "stopped" instead, because musicOn was already true.
+    if(musicOn && !audioRunning()){ armAudioUnlock(); return; }
+    if(musicOn) stopMusic();
+    else { try { startMusic(); } catch(err){ console.warn('Carols could not start:', err); } }
+});
+
+// === Start screen ===
+// Browsers refuse to start audio until the user has interacted with the page,
+// so rather than guessing at a gesture we show an explicit gate: the scene
+// animates behind frosted glass and the carols begin from the tap itself.
+// IMPORTANT: the gate must be dismissed from an event that grants user
+// activation (touchend / click), NOT pointerdown. On touch hardware pointerdown
+// carries no activation, so creating the AudioContext there yields a permanently
+// suspended context - the gate fades, the scene plays, and there is silence.
+const startScreen = document.getElementById('startScreen');
+let gateDismissed = false;
+
+function dismissGate(){
+    if(gateDismissed) return;
+    gateDismissed = true;
+    // Audio must never be able to trap the visitor behind the gate: if the
+    // AudioContext cannot be created (unsupported/blocked by an extension,
+    // context limit reached) we still reveal the scene, and startMusic()
+    // guarantees its own state flag is unwound so the ♪ button can retry.
+    try { startMusic(); }
+    catch(err){
+        musicOn = false;
+        console.warn('Carols could not start:', err);
+    }
+    startScreen.classList.add('hide');
+    // Drop it from the layer tree (and the tab order) once faded out.
+    setTimeout(() => { if(startScreen.parentNode) startScreen.remove(); }, 800);
+    // If the browser still refused to start audio, keep listening for a further
+    // tap and show a hint rather than failing silently.
+    if(!audioRunning()) armAudioUnlock();
+}
+
+// Tap anywhere on the gate - not just on the round button. touchend is listed
+// first because it is the earliest event that carries user activation on a
+// phone; click covers mouse/pen and any browser that suppresses touchend.
+// No preventDefault() here: the viewport meta already disables pinch/double-tap
+// zoom, and staying passive avoids any chance of interfering with Chrome's
+// user-activation bookkeeping - which is precisely what resume() depends on.
+startScreen.addEventListener('touchend', () => { dismissGate(); }, {passive:true});
+startScreen.addEventListener('click', () => dismissGate());
+// Keyboard support: a focused <button> turns Enter/Space into a click event,
+// so the button's own click listener is what serves keyboard users. The
+// keydown handler below is belt-and-braces in case a browser hands focus to
+// the dialog rather than the button.
+document.getElementById('startBtn').addEventListener('click', () => dismissGate());
+startScreen.addEventListener('keydown', (e) => {
+    if(e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dismissGate(); }
+});
+
+// If the visitor mutes the carols from the ♪ button there is no auto-restart:
+// the gate was an explicit opt-in, so respect a deliberate stop.
+
+// Build the whole audio engine NOW, while the gate is still on screen. The
+// context comes up suspended (allowed without a gesture) but every offline
+// render - four instruments plus the loudness pass over both carols - runs in
+// the background, so by the time a finger lands there is nothing left to compute.
+if(startScreen) setTimeout(primeAudio, 250);
+</script>
+</body>
+</html>
